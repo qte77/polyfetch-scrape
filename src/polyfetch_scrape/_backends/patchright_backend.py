@@ -69,7 +69,7 @@ def attempt(
 
     with sync_playwright() as pw:
         ctx_kwargs = context_kwargs(pw, opts)
-        browser = pw.chromium.launch(headless=opts.headless)
+        browser = _launch(pw, opts)
         try:
             for attempt_idx in range(policy.max_attempts):
                 last = _run_attempt_tolerating_disconnect(
@@ -108,6 +108,24 @@ def attempt(
     if _is_crashed_target_error(last.error) or last.browser_disconnected:
         raise BrowserCrashed(msg, **diag) from last.error
     raise FetchError(msg, **diag) from last.error
+
+
+def _launch(pw: Any, opts: RenderOptions) -> Any:
+    """Launch Chromium; a launch failure becomes a ``FetchError`` (#312).
+
+    The commonest cause is a missing browser (a wiped cache). Patchright's own message
+    is a multi-line box suggesting ``patchright install``; keep only its first line (it
+    names the missing executable) and point to this package's ``polyfetch doctor --fix``,
+    so ``fetch --json`` reports it in the error schema instead of a raw traceback.
+    """
+    try:
+        return pw.chromium.launch(headless=opts.headless)
+    except PwError as exc:
+        first_line = (str(exc).strip().splitlines() or [repr(exc)])[0]
+        raise FetchError(
+            f"patchright: could not launch Chromium ({first_line}); "
+            "if the browser is missing, run `polyfetch doctor --fix`"
+        ) from exc
 
 
 def _run_attempt_tolerating_disconnect(

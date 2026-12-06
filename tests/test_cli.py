@@ -3,8 +3,10 @@ import json
 import time
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
+from patchright import sync_api as pw_sync
 from typer.testing import CliRunner
 
 from polyfetch_scrape.cli import _error_payload, app
@@ -1244,3 +1246,25 @@ def test_discover_ssrf_on_derived_url_exits_2(monkeypatch: pytest.MonkeyPatch) -
 
     assert result.exit_code == 2
     assert "SSRF" in result.output
+
+
+def test_fetch_json_missing_browser_emits_error_schema(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#312: `fetch --tier patchright --json` with no browser installed prints the JSON
+    error object on stdout (not a traceback) and points to `polyfetch doctor --fix`."""
+    pw = MagicMock()
+    pw.chromium.launch.side_effect = pw_sync.Error(
+        "BrowserType.launch: Executable doesn't exist at /x/chrome\n╔═ patchright install ═╗"
+    )
+    cm = MagicMock()
+    cm.__enter__ = MagicMock(return_value=pw)
+    cm.__exit__ = MagicMock(return_value=False)
+    monkeypatch.setattr(
+        "polyfetch_scrape._backends.patchright_backend.sync_playwright", MagicMock(return_value=cm)
+    )
+
+    result = runner.invoke(app, ["fetch", "https://x.test", "--tier", "patchright", "--json"])
+
+    assert result.exit_code == 1
+    payload = json.loads(result.stdout)
+    assert payload["error_type"] == "FetchError"
+    assert "polyfetch doctor --fix" in payload["message"]
