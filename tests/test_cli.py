@@ -9,7 +9,7 @@ import pytest
 from patchright import sync_api as pw_sync
 from typer.testing import CliRunner
 
-from polyfetch_scrape.cli import _error_payload, app
+from polyfetch_scrape.cli import _browsers_path, _error_payload, app
 from polyfetch_scrape.errors import AuthRequired, FetchError, GoneError, LegalBlock
 from polyfetch_scrape.response import Response
 from polyfetch_scrape.throttle import Throttle
@@ -1014,6 +1014,124 @@ def test_doctor_fix_install_failure_exits_1(monkeypatch: pytest.MonkeyPatch) -> 
 
     assert result.exit_code == 1
     assert "install failed" in result.output
+
+
+def _dangling_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    """#315: a browsers path that is a symlink into a wiped (missing) directory."""
+    target = tmp_path / "devcache" / "ms-playwright"
+    link = tmp_path / "ms-playwright"
+    link.symlink_to(target)
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(link))
+    monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
+    monkeypatch.setattr("polyfetch_scrape.cli._chromium_ok", lambda headless=True: False)
+    return link, target
+
+
+def test_doctor_fix_creates_dangling_symlink_target_before_installing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    link, target = _dangling_cache(tmp_path, monkeypatch)
+    seen: dict[str, bool] = {}
+
+    def _install() -> int:
+        seen["target_existed"] = target.is_dir()
+        return 0
+
+    monkeypatch.setattr("polyfetch_scrape.cli._install_chromium", _install)
+
+    result = runner.invoke(app, ["doctor", "--fix"])
+
+    assert result.exit_code == 0
+    assert seen["target_existed"] is True
+    assert str(link) in result.stdout
+    assert str(target) in result.stdout
+
+
+def test_doctor_without_fix_names_dangling_symlink_and_creates_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    link, target = _dangling_cache(tmp_path, monkeypatch)
+
+    result = runner.invoke(app, ["doctor"])
+
+    assert result.exit_code == 1
+    assert str(link) in result.output
+    assert str(target) in result.output
+    assert not target.exists()
+
+
+def test_doctor_fix_creates_target_of_a_dangling_parent_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The default path is ``~/.cache/ms-playwright``; a devcontainer may symlink ``~/.cache``."""
+    cache = tmp_path / "cache"
+    cache.symlink_to(tmp_path / "devcache" / "cache")
+    monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
+    monkeypatch.setattr("polyfetch_scrape.cli.sys.platform", "linux")
+    monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
+    monkeypatch.setattr("polyfetch_scrape.cli._chromium_ok", lambda headless=True: False)
+    monkeypatch.setattr("polyfetch_scrape.cli._install_chromium", lambda: 0)
+
+    result = runner.invoke(app, ["doctor", "--fix"])
+
+    assert result.exit_code == 0
+    assert (tmp_path / "devcache" / "cache" / "ms-playwright").is_dir()
+
+
+def test_doctor_fix_reports_an_uncreatable_target_without_a_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A symlink loop reads as dangling, but its target can't be created (#315 review)."""
+    link = tmp_path / "a"
+    link.symlink_to(tmp_path / "b")
+    (tmp_path / "b").symlink_to(link)
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(link))
+    monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
+    monkeypatch.setattr("polyfetch_scrape.cli._chromium_ok", lambda headless=True: False)
+    monkeypatch.setattr("polyfetch_scrape.cli._install_chromium", lambda: 0)
+
+    result = runner.invoke(app, ["doctor", "--fix"])
+
+    assert result.exit_code == 1
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert "cannot create" in result.output
+
+
+def test_doctor_missing_plain_path_reports_no_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "absent"))
+    monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
+    monkeypatch.setattr("polyfetch_scrape.cli._chromium_ok", lambda headless=True: False)
+
+    result = runner.invoke(app, ["doctor"])
+
+    assert result.exit_code == 1
+    assert "symlink" not in result.output
+
+
+@pytest.mark.parametrize(
+    ("platform", "env", "expected"),
+    [
+        ("linux", {"XDG_CACHE_HOME": "/xdg"}, Path("/xdg/ms-playwright")),
+        ("linux", {}, Path.home() / ".cache" / "ms-playwright"),
+        ("darwin", {}, Path.home() / "Library" / "Caches" / "ms-playwright"),
+        ("win32", {"LOCALAPPDATA": "/lad"}, Path("/lad/ms-playwright")),
+        ("linux", {"PLAYWRIGHT_BROWSERS_PATH": "/pb"}, Path("/pb")),
+        ("linux", {"PLAYWRIGHT_BROWSERS_PATH": "0"}, None),
+    ],
+)
+def test_browsers_path_mirrors_patchright_lookup(
+    monkeypatch: pytest.MonkeyPatch, platform: str, env: dict[str, str], expected: Path | None
+) -> None:
+    for var in ("PLAYWRIGHT_BROWSERS_PATH", "XDG_CACHE_HOME", "LOCALAPPDATA"):
+        monkeypatch.delenv(var, raising=False)
+    for var, value in env.items():
+        monkeypatch.setenv(var, value)
+    monkeypatch.setattr("polyfetch_scrape.cli.sys.platform", platform)
+
+    assert _browsers_path() == expected
 
 
 def test_fetch_exits_1_on_fetcherror(monkeypatch: pytest.MonkeyPatch) -> None:
