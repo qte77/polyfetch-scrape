@@ -740,6 +740,20 @@ def _dangling_symlink(path: Path | None) -> Path | None:
     return None
 
 
+def _create_link_target(path: Path, link: Path) -> None:
+    """``mkdir -p`` the resolved target of a dangling symlink on ``path`` (#315); exit 1
+    with the reason when it can't be created (a symlink loop, no permission)."""
+    target = Path(os.path.realpath(path))
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        typer.echo(
+            f"chromium: cannot create {target} ({link} is a dangling symlink): {exc}", err=True
+        )
+        raise typer.Exit(1) from exc
+    typer.echo(f"chromium: {link} was a dangling symlink — created {target}")
+
+
 @app.command()
 def doctor(
     fix: Annotated[bool, typer.Option("--fix", help="Install Chromium if it is missing.")] = False,
@@ -778,9 +792,7 @@ def doctor(
         )
         raise typer.Exit(1)
     if path is not None and link is not None:
-        target = Path(os.path.realpath(path))
-        target.mkdir(parents=True, exist_ok=True)
-        typer.echo(f"chromium: {link} was a dangling symlink — created {target}")
+        _create_link_target(path, link)
     typer.echo("chromium: missing — installing via patchright …")
     if _install_chromium() != 0:
         typer.echo("chromium: install failed", err=True)

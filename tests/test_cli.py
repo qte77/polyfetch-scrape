@@ -1079,6 +1079,25 @@ def test_doctor_fix_creates_target_of_a_dangling_parent_symlink(
     assert (tmp_path / "devcache" / "cache" / "ms-playwright").is_dir()
 
 
+def test_doctor_fix_reports_an_uncreatable_target_without_a_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A symlink loop reads as dangling, but its target can't be created (#315 review)."""
+    link = tmp_path / "a"
+    link.symlink_to(tmp_path / "b")
+    (tmp_path / "b").symlink_to(link)
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(link))
+    monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
+    monkeypatch.setattr("polyfetch_scrape.cli._chromium_ok", lambda headless=True: False)
+    monkeypatch.setattr("polyfetch_scrape.cli._install_chromium", lambda: 0)
+
+    result = runner.invoke(app, ["doctor", "--fix"])
+
+    assert result.exit_code == 1
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert "cannot create" in result.output
+
+
 def test_doctor_missing_plain_path_reports_no_symlink(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
