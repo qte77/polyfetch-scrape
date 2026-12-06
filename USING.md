@@ -217,6 +217,8 @@ export PLAYWRIGHT_BROWSERS_PATH=/tmp/ms-playwright
 uv run --directory <polyfetch> polyfetch doctor --fix   # installs into $PLAYWRIGHT_BROWSERS_PATH
 ```
 
+If the cache path (or a parent such as `~/.cache`) is a symlink into a wiped directory, as in a devcontainer whose `/tmp` cache was cleared, `doctor` names the dangling symlink and its target, and `doctor --fix` creates the target before installing.
+
 After a patchright upgrade (e.g. 1.63 = Chromium 153), run `polyfetch doctor --fix` again: a newer patchright needs its matching Chromium build.
 
 ## Gotchas
