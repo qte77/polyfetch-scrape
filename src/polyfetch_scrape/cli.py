@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Callable
@@ -704,6 +705,41 @@ def _install_chromium() -> int:  # pragma: no cover - shells out to the patchrig
     ).returncode
 
 
+def _browsers_path() -> Path | None:
+    """Where Patchright keeps its browsers, by the same lookup it uses itself.
+
+    ``PLAYWRIGHT_BROWSERS_PATH`` wins (``"0"`` means inside the installed package:
+    ``None``, nothing to check); otherwise the per-OS cache directory plus
+    ``ms-playwright``.
+    """
+    env = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+    if env == "0":
+        return None
+    if env:
+        return Path(env).absolute()
+    if sys.platform == "darwin":
+        base = Path.home() / "Library" / "Caches"
+    elif sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    else:
+        base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    return base / "ms-playwright"
+
+
+def _dangling_symlink(path: Path | None) -> Path | None:
+    """The first symlink on ``path`` (itself or a parent) whose target is missing (#315).
+
+    Patchright's installer ``mkdir``s the path and fails with ENOENT through such a link —
+    the usual state of a devcontainer cache symlinked into a wiped ``/tmp``.
+    """
+    if path is None:
+        return None
+    for part in (*reversed(path.parents), path):
+        if part.is_symlink() and not part.exists():
+            return part
+    return None
+
+
 @app.command()
 def doctor(
     fix: Annotated[bool, typer.Option("--fix", help="Install Chromium if it is missing.")] = False,
@@ -729,11 +765,23 @@ def doctor(
     if _chromium_ok(headless=not headed):
         typer.echo("chromium: ok")
         return
+    path = _browsers_path()
+    link = _dangling_symlink(path)
     if not fix:
+        if link is not None:
+            typer.echo(
+                f"chromium: browser cache {link} is a dangling symlink to "
+                f"{os.path.realpath(link)}",
+                err=True,
+            )
         typer.echo(
             "chromium: missing — run `polyfetch doctor --fix` (or `make setup_browsers`)", err=True
         )
         raise typer.Exit(1)
+    if path is not None and link is not None:
+        target = Path(os.path.realpath(path))
+        target.mkdir(parents=True, exist_ok=True)
+        typer.echo(f"chromium: {link} was a dangling symlink — created {target}")
     typer.echo("chromium: missing — installing via patchright …")
     if _install_chromium() != 0:
         typer.echo("chromium: install failed", err=True)
