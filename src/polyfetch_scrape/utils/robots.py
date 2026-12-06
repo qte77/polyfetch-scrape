@@ -66,13 +66,42 @@ _PERCENT_ESCAPE = re.compile(r"%[0-9a-fA-F]{2}")
 _UNRESERVED = frozenset(string.ascii_letters + string.digits + "-._~")  # RFC 3986 §2.3
 
 
+_LINE_END = re.compile(r"\r\n|\r|\n")  # RFC 9309 §2.2: only CR, LF, CRLF end a line
+_TOKEN = re.compile(r"[A-Za-z_-]+")  # RFC 9309 §2.2.1 product-token characters
+
+
 @dataclass(frozen=True)
 class _Rule:
-    """One ``Allow`` / ``Disallow`` line: its decision, its length in octets, its pattern."""
+    """One ``Allow`` / ``Disallow`` line: its decision, its length in octets, and its
+    normalised path split on ``*`` (``anchored``: it ended in ``$``)."""
 
     allow: bool
     length: int
-    pattern: re.Pattern[str]
+    parts: tuple[str, ...]
+    anchored: bool
+
+    def matches(self, path: str) -> bool:
+        """Greedy leftmost wildcard match from the start of ``path``.
+
+        Each segment is placed once with ``str.find``, never backtracking: robots.txt is untrusted,
+        and a regex like ``/*a*a*a*ab`` took tens of seconds on a short path (#316
+        review). Leftmost placement of each middle segment is always safe, since a later
+        segment only gets more room."""
+        first, *middle = self.parts
+        if not path.startswith(first):
+            return False
+        if not middle:
+            return not self.anchored or path == first
+        *inner, last = middle
+        pos = len(first)
+        for part in inner:
+            found = path.find(part, pos)
+            if found < 0:
+                return False
+            pos = found + len(part)
+        if self.anchored:
+            return path.endswith(last) and len(path) - len(last) >= pos
+        return path.find(last, pos) >= 0
 
 
 def is_allowed(url: str, user_agent: str = "*") -> bool:
@@ -104,7 +133,7 @@ def _decide(rules: list[_Rule], path: str) -> bool:
     matching rule means allowed."""
     best: _Rule | None = None
     for rule in rules:
-        if rule.pattern.match(path) and (
+        if rule.matches(path) and (
             best is None or (rule.length, rule.allow) > (best.length, best.allow)
         ):
             best = rule
@@ -138,9 +167,10 @@ def _parse_groups(text: str) -> dict[str, list[_Rule]]:
 
 def _records(text: str) -> list[tuple[str, str]]:
     """``(lower-cased key, value)`` per ``key: value`` line; a BOM, comments and lines
-    without a colon are dropped. ``splitlines`` handles LF, CRLF and CR endings."""
+    without a colon are dropped. Only LF, CRLF and CR end a line (``str.splitlines``
+    would also split on form feeds and other separators)."""
     records: list[tuple[str, str]] = []
-    for line in text.removeprefix("\ufeff").splitlines():
+    for line in _LINE_END.split(text.removeprefix("\ufeff")):
         key, sep, value = line.split("#", 1)[0].partition(":")
         if sep:
             records.append((key.strip().lower(), value.strip()))
@@ -148,13 +178,12 @@ def _records(text: str) -> list[tuple[str, str]]:
 
 
 def _compile_rule(*, allow: bool, path: str) -> _Rule:
-    """Compile a rule path: ``*`` → any run of characters, a trailing ``$`` → end of path.
-    The pattern is matched from the start of the path (``re.match``)."""
+    """Parse a rule path: ``*`` → any run of characters, a trailing ``$`` → end of path.
+    The rule is matched from the start of the path (:meth:`_Rule.matches`)."""
     normalised = _normalise(path)
     anchored = normalised.endswith("$")
-    body = normalised.removesuffix("$")
-    regex = ".*".join(re.escape(part) for part in body.split("*"))
-    return _Rule(allow, len(normalised), re.compile(regex + (r"\Z" if anchored else "")))
+    parts = tuple(normalised.removesuffix("$").split("*"))
+    return _Rule(allow, len(normalised), parts, anchored)
 
 
 def _match_path(url: str) -> str:
@@ -180,8 +209,12 @@ def _unescape_unreserved(match: re.Match[str]) -> str:
 
 
 def _product_token(user_agent: str) -> str:
-    """Lower-cased product token: ``"BadBot/1.0"`` → ``"badbot"`` (RFC 9309 §2.2.1)."""
-    return user_agent.split("/", 1)[0].strip().lower()
+    """Lower-cased product token, the leading ``[A-Za-z_-]+`` run (RFC 9309 §2.2.1):
+    ``"BadBot/1.0"`` and ``"BadBot 1.0"`` → ``"badbot"``. A value with no token
+    characters (the ``*`` group) is kept as it is."""
+    value = user_agent.strip()
+    token = _TOKEN.match(value)
+    return (token.group(0) if token else value).lower()
 
 
 def _is_unreachable(status: int | None) -> bool:

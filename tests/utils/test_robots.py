@@ -1,3 +1,4 @@
+import time
 from collections.abc import Callable, Mapping
 
 import pytest
@@ -287,3 +288,54 @@ def test_escaped_unreserved_characters_are_decoded_before_matching(
     assert _allowed(monkeypatch, robots, "/%7Euser/x") is False  # %7E is "~" (unreserved)
     assert _allowed(monkeypatch, robots, "/a%2a") is False  # reserved: stays an escape
     assert _allowed(monkeypatch, robots, "/abc") is True  # an escaped * is not a wildcard
+
+
+def test_pathological_wildcard_rule_matches_in_linear_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#316 review: robots.txt is untrusted, so a rule like `/*a*a*a*a*ab` must not
+    backtrack. As a regex it took ~40 s against a 200-character path."""
+    robots = "User-agent: *\nDisallow: /*a*a*a*a*a*ab\nDisallow: /*a*a*a*a*a*a$\n"
+    path = "/" + "a" * 5000 + "c"
+
+    started = time.perf_counter()
+    allowed = _allowed(monkeypatch, robots, path)
+
+    assert allowed is True  # neither rule matches: no `b`, and the path ends in `c`
+    assert time.perf_counter() - started < 1.0
+
+
+@pytest.mark.parametrize(
+    ("rule", "path", "expected"),
+    [
+        ("/a*b*c", "/a-b-c-d", False),
+        ("/a*b*c$", "/a-b-c-c", False),  # the last `c` must end the path
+        ("/a*b*c$", "/a-b-c-d", True),
+        ("/a*bc$", "/abcbc", False),  # anchored tail found at the end, not the first hit
+        ("/*", "/anything", False),
+        ("/a$", "/a", False),
+        ("/a$", "/ab", True),
+        ("/x*", "/a", True),  # the prefix must match from the start
+    ],
+)
+def test_wildcard_matching_cases(
+    monkeypatch: pytest.MonkeyPatch, rule: str, path: str, expected: bool
+) -> None:
+    assert _allowed(monkeypatch, f"User-agent: *\nDisallow: {rule}\n", path) is expected
+
+
+def test_only_cr_lf_and_crlf_end_a_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RFC 9309 §2.2: a form feed or vertical tab inside a line doesn't split it."""
+    robots = "User-agent: *\nDisallow: /a\x0cDisallow: /b\n"
+
+    assert _allowed(monkeypatch, robots, "/b") is True
+
+
+def test_product_token_stops_at_the_first_non_token_character(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """RFC 9309 §2.2.1: the product token is `[a-zA-Z_-]+`, so `BadBot 1.0` is `badbot`."""
+    robots = "User-agent: BadBot\nDisallow: /\n"
+
+    assert _allowed(monkeypatch, robots, "/x", user_agent="BadBot 1.0") is False
+    assert _allowed(monkeypatch, robots, "/x", user_agent="Bad_Bot-2") is True
