@@ -341,11 +341,14 @@ Semi-public helper (import by module path — `from polyfetch_scrape.utils.robot
 is_allowed(url: str, user_agent: str = "*") -> bool
       # Fetches + parses url's origin's /robots.txt (reuses utils.discovery's
       # fetch_robots_txt_status(), the same escalation-only SSRF guard as discover()) and
-      # reports allow/deny via the stdlib urllib.robotparser (RFC 9309) for a successful
-      # fetch — no hand-rolled parsing. Two RFC 9309 rules are checked explicitly rather
-      # than left to whichever urllib.robotparser version is installed (verified: the
-      # "/robots.txt is implicitly allowed" special case exists in Python 3.14's stdlib,
-      # not in 3.12's):
+      # reports allow/deny with polyfetch's own RFC 9309 matcher for a successful fetch,
+      # not the stdlib urllib.robotparser, whose answer varies by Python version (#316).
+      # Same result on every supported Python (3.11-3.14):
+      #   - §2.2.1: group chosen by case-insensitive product token ("BadBot/1.0" →
+      #     badbot); groups for the same agent combined; else the "*" group; else allow.
+      #   - §2.2.2 / §2.2.3: longest matching rule (in octets) wins, Allow wins a tie;
+      #     "*" matches any run of characters, a trailing "$" anchors the end; rules match
+      #     path + query after percent-normalising both sides.
       #   - §2.2.2: "The /robots.txt URI is implicitly allowed" — url being /robots.txt
       #     itself short-circuits to True before any fetch.
       #   - §2.3.1.3 "Unavailable" (HTTP 4xx incl. 404, or an HTML soft-404 shell) →
