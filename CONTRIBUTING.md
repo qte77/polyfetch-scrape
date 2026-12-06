@@ -119,7 +119,7 @@ Per PR, add a changelog fragment (`make changelog_new`) instead of editing `CHAN
 
 ## Project conventions (quick reference)
 
-- **Python ≥ 3.11**, src layout (`src/polyfetch_scrape/`)
+- **Python ≥ 3.11** (CI tests the oldest and newest supported versions, 3.11 and 3.14), src layout (`src/polyfetch_scrape/`)
 - **Absolute imports only** (`from polyfetch_scrape.x import y`); never relative
 - **Type hints on every signature**; modern syntax (`str | None`, `list[str]`)
 - **Mocks** use `spec=RealClass` on third-party types; never mock internal functions in the same module
