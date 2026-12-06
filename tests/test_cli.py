@@ -1043,6 +1043,7 @@ def test_doctor_fix_creates_dangling_symlink_target_before_installing(
 
     assert result.exit_code == 0
     assert seen["target_existed"] is True
+    assert str(link) in result.stdout
     assert str(target) in result.stdout
 
 

@@ -770,8 +770,7 @@ def doctor(
     if not fix:
         if link is not None:
             typer.echo(
-                f"chromium: browser cache {link} is a dangling symlink to "
-                f"{os.path.realpath(link)}",
+                f"chromium: browser cache {link} is a dangling symlink to {os.path.realpath(link)}",
                 err=True,
             )
         typer.echo(
