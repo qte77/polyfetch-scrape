@@ -2380,3 +2380,38 @@ def test_patchright_backend_marks_inflight_request_unfinished_at_close(
     assert resp.network_log[0]["url"] == "https://x.test/open"
     assert resp.network_log[0]["status"] is None
     assert resp.network_log[0]["error"] == "unfinished at close"
+
+
+_MISSING_BROWSER = pw_sync.Error(
+    "BrowserType.launch: Executable doesn't exist at /x/chromium-1248/chrome-linux64/chrome\n"
+    "╔═══════════════════════════════════════════════╗\n"
+    "║ Please run the following command to download  ║\n"
+    "║     patchright install                        ║\n"
+    "╚═══════════════════════════════════════════════╝"
+)
+
+
+def test_patchright_backend_launch_failure_raises_fetch_error_pointing_to_doctor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#312: a missing browser executable must not escape fetch() as a raw Patchright
+    error; it becomes a FetchError naming the executable and `polyfetch doctor --fix`."""
+    page, _ = _make_pw_chain(monkeypatch)
+    page._test_chromium.launch.side_effect = _MISSING_BROWSER
+
+    with pytest.raises(FetchError) as excinfo:
+        patchright_backend.attempt(
+            method="GET",
+            url="https://example.com",
+            headers=None,
+            timeout=5.0,
+            policy=RetryPolicy(max_attempts=1),
+        )
+
+    message = str(excinfo.value)
+    assert type(excinfo.value) is FetchError
+    assert excinfo.value.__cause__ is _MISSING_BROWSER
+    assert "/x/chromium-1248/chrome-linux64/chrome" in message
+    assert "polyfetch doctor --fix" in message
+    assert "\n" not in message  # the installer box is dropped
+    page.goto.assert_not_called()
