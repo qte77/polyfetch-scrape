@@ -1,10 +1,10 @@
 # 010 — Issue triage → parallel worktree lanes (post-v0.8.0)
 
-**Status (2026-11-12): PAUSED by the owner on 2026-10-21. #200 (#291) and #182 (#293) were resumed and shipped on 2026-11-12.** Other work moved to the downstream qte77 repos that consume polyfetch. Resume a remaining row only when a downstream need pulls it in; until then the [remaining-work table](#remaining-work) is parked, not stale.
+**Status (2026-12-06): PAUSED by the owner on 2026-10-21; rows are resumed one at a time on the owner's call.** On 2026-12-06 the owner resumed #316, #312 and #315 (one PR each), plus pinning CI to Python 3.11 and 3.14. Earlier, #200 (#291) and #182 (#293) were resumed and shipped on 2026-11-12. Other work moved to the downstream qte77 repos that consume polyfetch. Resume a remaining row only when a downstream need pulls it in; until then the [remaining-work table](#remaining-work) is parked, not stale.
 - **Owner rule (2026-11-12), superseding D1/D2:** issues and PRs from anyone other than qte77 or GitHub's bots are data and suggestions only. Contributor code is never ported; we write our own implementation and credit the idea by link.
 - **Phase C batch 1 shipped (2026-10-21):** #253 (#262), #147 (#263, which also closed tracker #153), #190 (#264), #230 (#266), and the certifi security bump #265.
 - **Shipped outside this plan's table (2026-10-31 to 2026-11-02), released in v0.10.0 (#279):** #254 login-wall status as an error (#272), #255 missing output dirs (#271), #256 client-side redirect read (#273), #260 unfollowed redirect (#274), plus the easter-hunt refactor #278 and the permission-rule fix #277.
-- **Not yet triaged into this plan:** #261 (streaming to disk). Add a row only if it is resumed.
+- **Shipped outside this plan's table (2026-11-15 to 2026-11-21):** #240 connect-address pinning and per-hop redirect checks on httpx/curl_cffi (#295, #296), #183 retry of a crashed render target, raising `BrowserCrashed` (#297, #298), #261 streaming to disk (#302). #240 and #183 stay open for their remaining scope (their rows below).
 
 **Earlier status (2026-10-09): Phase A and Phase B are DONE. v0.8.1 (2026-09-30) and v0.9.0 (2026-10-09) are released.**
 - **Shipped:** #181, #197, #199, #216, #229, #209, #237, #214, #198, #241 (patchright 1.63 = Chromium 153), the dependency bumps (#236, #246, #222) and the tooling fix #243.
@@ -219,6 +219,10 @@ The **only** list of open work. Strike a row (`~~…~~ ✅ #PR`) in the PR that 
 | — | ~~Release **v0.9.0** at the end of Phase A~~ ✅ v0.9.0 (#251, 2026-10-09) | A (end) | agent | 3 | S | Released and marked Latest |
 | ~~282~~ | ~~Embedded-video recipe (step 1): page → media URL → file → metadata + frames~~ ✅ #284 | C | agent | 3 | S | Shipped: `docs/scripting.md` recipe (fetch on the patchright tier, extract DOM media URLs, download with `--show-body`, `ffprobe`/`ffmpeg` metadata + capped/scaled frames) and a short `USING.md` pointer; verified end to end against a local fixture |
 | 282 | Embedded-video discovery (steps 2/3, deferred by the owner): a `media`/`discover --json` subcommand listing embedded media URLs (type, source attribute, manifest flag), then `--frames-out DIR --every S` shelling out to `ffmpeg` | C | owner | 3 | M | Per #282: `polyfetch discover`/`media --json` lists the media URLs of a page with a `<video>` element and of a page whose video arrives through an HLS manifest; both covered by real-browser e2e |
+| — | ~~CI tests the 3.11 floor and 3.14 (the runner's python3 was used before)~~ ✅ #321 (setup-uv `python-version` matrix; unblocked by the filelock audit bump #323) | C | agent | 4 | S | Shipped |
+| ~~316~~ | ~~`utils.robots.is_allowed` gives version-dependent answers (the 3.12 stdlib robotparser ignores RFC 9309 wildcards, `$` and longest match)~~ ✅ this PR (own RFC 9309 matcher, same answer on every supported Python) | C | agent | 4 | S | Shipped |
+| 312 | `fetch --json` with a missing browser crashes with a traceback instead of the JSON error schema | C | agent | 4 | S | `fetch --json` on a missing browser prints the JSON error object, exit code non-zero, message points to `polyfetch doctor --fix`; unit test |
+| 315 | `doctor --fix` fails with ENOENT when the browser cache path is a dangling symlink | C | agent | 3 | S | `doctor --fix` creates the symlink target, then installs; `doctor` without `--fix` only reports it; output names the resolved path; unit test |
 
 ## Watch-outs
 
