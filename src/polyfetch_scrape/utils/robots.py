@@ -2,18 +2,27 @@
 
 Given a URL and a user-agent, :func:`is_allowed` fetches and parses the origin's
 ``/robots.txt`` and reports whether that user-agent may fetch the URL. The allow/deny
-logic itself is the stdlib :mod:`urllib.robotparser` — no hand-rolled parsing — but this
-module implements two RFC 9309 ("Robots Exclusion Protocol",
-https://www.rfc-editor.org/rfc/rfc9309) rules explicitly rather than leaning on whatever
-:mod:`urllib.robotparser` version happens to be installed:
+matcher is this module's own implementation of RFC 9309 ("Robots Exclusion Protocol",
+https://www.rfc-editor.org/rfc/rfc9309), not the stdlib :mod:`urllib.robotparser`: the
+stdlib's answer depends on the Python version (on 3.12 it treats ``*`` and ``$`` as
+literal text and returns the first matching rule, so it allows paths the RFC disallows;
+3.13.15 and 3.14 get them right — #316). The matcher gives the same answer on every
+supported Python:
 
-- **Section 2.2.2 ("The 'Allow' and 'Disallow' Lines")**: "The /robots.txt URI is
-  implicitly allowed." Checked before any fetch/parse (:func:`is_allowed` short-circuits
-  on the path), so the result does not depend on which Python 3.11-3.14 patch release's
-  ``urllib.robotparser.RobotFileParser.can_fetch`` happens to special-case this (verified
-  directly against the installed stdlib: Python 3.14's ``robotparser.py`` checks
-  ``url == '/robots.txt'`` and returns ``True``; Python 3.12's does not — see the
-  ``fix(tests)`` commit this module's test file references).
+- **Section 2.2.1 (user-agent line)**: the group is chosen by a case-insensitive match
+  on the product token (``"BadBot/1.0"`` → ``badbot``); groups naming the same agent are
+  combined; with no matching group the ``*`` group applies; with neither, everything is
+  allowed. Records other than ``user-agent`` / ``allow`` / ``disallow`` (``Sitemap``,
+  ``Crawl-delay``) are ignored.
+- **Section 2.2.2 ("The 'Allow' and 'Disallow' Lines")**: the rule matching the most
+  octets wins, and ``Allow`` wins a tie. The path matched is the URL's path plus its
+  query. Both sides are percent-normalised before comparing: escapes of unreserved
+  characters are decoded, other escapes upper-cased, non-ASCII characters encoded as
+  UTF-8. Matching is case-sensitive otherwise. An empty rule matches nothing. "The /robots.txt
+  URI is implicitly allowed" is checked before any fetch (:func:`is_allowed`
+  short-circuits on the path).
+- **Section 2.2.3 (special characters)**: ``*`` matches any run of characters, and a
+  trailing ``$`` anchors the end of the path.
 - **Section 2.3.1.3 ("Unavailable" Status, HTTP 4xx incl. 404)**: "the crawler MAY access
   any resources on the server" — :func:`is_allowed` returns ``True``.
 - **Section 2.3.1.4 ("Unreachable" Status, HTTP 5xx, or a network/transport failure with
@@ -42,14 +51,28 @@ so it falls through to the section 2.3.1.3 "allow" branch — the same outcome a
 site genuinely had no robots.txt.
 """
 
-from urllib.parse import urlsplit
-from urllib.robotparser import RobotFileParser
+import re
+import string
+from dataclasses import dataclass
+from urllib.parse import quote, urlsplit
 
 from polyfetch_scrape.utils._ssrf import is_seed_internal
 from polyfetch_scrape.utils.discovery import fetch_robots_txt_status
 
 _ROBOTS_TXT_PATH = "/robots.txt"
 _UNREACHABLE_STATUS = 500  # RFC 9309 §2.3.1.4: 5xx (or no status at all) → disallow
+_STAR_GROUP = "*"
+_PERCENT_ESCAPE = re.compile(r"%[0-9a-fA-F]{2}")
+_UNRESERVED = frozenset(string.ascii_letters + string.digits + "-._~")  # RFC 3986 §2.3
+
+
+@dataclass(frozen=True)
+class _Rule:
+    """One ``Allow`` / ``Disallow`` line: its decision, its length in octets, its pattern."""
+
+    allow: bool
+    length: int
+    pattern: re.Pattern[str]
 
 
 def is_allowed(url: str, user_agent: str = "*") -> bool:
@@ -70,9 +93,95 @@ def is_allowed(url: str, user_agent: str = "*") -> bool:
     result = fetch_robots_txt_status(_origin(target), is_seed_internal(target))
     if result.text is None:
         return not _is_unreachable(result.status)
-    parser = RobotFileParser()
-    parser.parse(result.text.splitlines())
-    return parser.can_fetch(user_agent, target)
+    groups = _parse_groups(result.text)
+    token = _product_token(user_agent)
+    rules = groups.get(token, groups.get(_STAR_GROUP, []))
+    return _decide(rules, _match_path(target))
+
+
+def _decide(rules: list[_Rule], path: str) -> bool:
+    """RFC 9309 §2.2.2: the longest matching rule decides, ``Allow`` wins a tie, and no
+    matching rule means allowed."""
+    best: _Rule | None = None
+    for rule in rules:
+        if rule.pattern.match(path) and (
+            best is None or (rule.length, rule.allow) > (best.length, best.allow)
+        ):
+            best = rule
+    return True if best is None else best.allow
+
+
+def _parse_groups(text: str) -> dict[str, list[_Rule]]:
+    """Map each lower-cased product token to its combined rules (RFC 9309 §2.1, §2.2.1).
+
+    A run of ``user-agent`` lines opens a group; the first rule line after it closes the
+    run, so the next ``user-agent`` line starts a new group. Rules before any
+    ``user-agent`` line belong to no group and are dropped.
+    """
+    groups: dict[str, list[_Rule]] = {}
+    agents: list[str] = []
+    in_rules = False
+    for key, value in _records(text):
+        if key == "user-agent":
+            if in_rules:
+                agents, in_rules = [], False
+            agents.append(_product_token(value))
+            groups.setdefault(agents[-1], [])
+        elif key in ("allow", "disallow") and agents:
+            in_rules = True
+            if value:
+                rule = _compile_rule(allow=key == "allow", path=value)
+                for agent in agents:
+                    groups[agent].append(rule)
+    return groups
+
+
+def _records(text: str) -> list[tuple[str, str]]:
+    """``(lower-cased key, value)`` per ``key: value`` line; a BOM, comments and lines
+    without a colon are dropped. ``splitlines`` handles LF, CRLF and CR endings."""
+    records: list[tuple[str, str]] = []
+    for line in text.removeprefix("\ufeff").splitlines():
+        key, sep, value = line.split("#", 1)[0].partition(":")
+        if sep:
+            records.append((key.strip().lower(), value.strip()))
+    return records
+
+
+def _compile_rule(*, allow: bool, path: str) -> _Rule:
+    """Compile a rule path: ``*`` → any run of characters, a trailing ``$`` → end of path.
+    The pattern is matched from the start of the path (``re.match``)."""
+    normalised = _normalise(path)
+    anchored = normalised.endswith("$")
+    body = normalised.removesuffix("$")
+    regex = ".*".join(re.escape(part) for part in body.split("*"))
+    return _Rule(allow, len(normalised), re.compile(regex + (r"\Z" if anchored else "")))
+
+
+def _match_path(url: str) -> str:
+    """The part of ``url`` that rules match against: path (``/`` if empty) plus query."""
+    parts = urlsplit(url)
+    path = parts.path or "/"
+    return _normalise(f"{path}?{parts.query}" if parts.query else path)
+
+
+def _normalise(value: str) -> str:
+    """RFC 9309 §2.2.2 percent-encoding, applied to rules and URLs alike: an escape of an
+    unreserved ASCII character is decoded (``%7E`` → ``~``), other escapes are upper-cased,
+    and non-ASCII characters are percent-encoded as UTF-8. So ``/café``, ``/caf%c3%a9``
+    and ``/caf%C3%A9`` compare equal, and an escaped ``%2A`` stays a literal, not a
+    wildcard."""
+    decoded = _PERCENT_ESCAPE.sub(_unescape_unreserved, value)
+    return "".join(c if c.isascii() else quote(c) for c in decoded)
+
+
+def _unescape_unreserved(match: re.Match[str]) -> str:
+    char = chr(int(match.group(0)[1:], 16))
+    return char if char in _UNRESERVED else match.group(0).upper()
+
+
+def _product_token(user_agent: str) -> str:
+    """Lower-cased product token: ``"BadBot/1.0"`` → ``"badbot"`` (RFC 9309 §2.2.1)."""
+    return user_agent.split("/", 1)[0].strip().lower()
 
 
 def _is_unreachable(status: int | None) -> bool:

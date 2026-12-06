@@ -173,3 +173,117 @@ def test_ssrf_allows_internal_seed_redirected_to_another_internal_address(
 
     assert is_allowed("http://127.0.0.1/private") is False
     assert is_allowed("http://127.0.0.1/public") is True
+
+
+def _allowed(
+    monkeypatch: pytest.MonkeyPatch, robots: str, path: str, user_agent: str = "*"
+) -> bool:
+    _patch(monkeypatch, {"https://ex.com/robots.txt": _resp(robots)})
+    return is_allowed(f"https://ex.com{path}", user_agent=user_agent)
+
+
+# #316: the matcher is our own, so these answers must hold on every supported Python
+# (3.11-3.14). The stdlib urllib.robotparser got all three wrong on 3.12.
+_ISSUE_316_ROBOTS = (
+    "User-agent: *\nDisallow: /*.pdf$\nDisallow: /private*/data\n"
+    "Allow: /docs/\nDisallow: /docs/secret\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("/a/report.pdf", False),  # `*` + `$` (RFC 9309 §2.2.3)
+        ("/a/report.pdfx", True),  # `$` anchors the end
+        ("/private-x/data", False),  # `*` in the middle
+        ("/docs/secret/x", False),  # longest match beats the earlier Allow (§2.2.2)
+        ("/docs/public", True),
+    ],
+)
+def test_rfc9309_wildcards_anchor_and_longest_match(
+    monkeypatch: pytest.MonkeyPatch, path: str, expected: bool
+) -> None:
+    assert _allowed(monkeypatch, _ISSUE_316_ROBOTS, path) is expected
+
+
+def test_longer_allow_beats_shorter_disallow(monkeypatch: pytest.MonkeyPatch) -> None:
+    robots = "User-agent: *\nDisallow: /docs\nAllow: /docs/public/\n"
+
+    assert _allowed(monkeypatch, robots, "/docs/public/a") is True
+    assert _allowed(monkeypatch, robots, "/docs/other") is False
+
+
+def test_equal_length_allow_and_disallow_allow_wins(monkeypatch: pytest.MonkeyPatch) -> None:
+    robots = "User-agent: *\nDisallow: /page\nAllow: /page\n"
+
+    assert _allowed(monkeypatch, robots, "/page") is True
+
+
+def test_query_string_is_part_of_the_matched_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    robots = "User-agent: *\nDisallow: /search?q=\nDisallow: /*.pdf$\n"
+
+    assert _allowed(monkeypatch, robots, "/search?q=x") is False
+    assert _allowed(monkeypatch, robots, "/search") is True
+    assert _allowed(monkeypatch, robots, "/a.pdf?dl=1") is True  # `$` is the end of path+query
+
+
+def test_user_agent_match_is_case_insensitive_on_the_product_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    robots = "User-agent: BadBot\nDisallow: /\n\nUser-agent: *\nAllow: /\n"
+
+    assert _allowed(monkeypatch, robots, "/x", user_agent="badbot") is False
+    assert _allowed(monkeypatch, robots, "/x", user_agent="BadBot/1.0") is False
+    assert _allowed(monkeypatch, robots, "/x", user_agent="BadBotPlus") is True
+
+
+def test_groups_for_the_same_agent_are_combined(monkeypatch: pytest.MonkeyPatch) -> None:
+    robots = (
+        "User-agent: a\nUser-agent: b\nDisallow: /one\n\n"
+        "User-agent: *\nDisallow: /\n\n"
+        "User-agent: a\nDisallow: /two\n"
+    )
+
+    assert _allowed(monkeypatch, robots, "/one", user_agent="a") is False
+    assert _allowed(monkeypatch, robots, "/two", user_agent="a") is False
+    assert _allowed(monkeypatch, robots, "/three", user_agent="a") is True
+    assert _allowed(monkeypatch, robots, "/two", user_agent="b") is True  # b only has /one
+
+
+def test_no_matching_group_and_no_star_group_allows(monkeypatch: pytest.MonkeyPatch) -> None:
+    robots = "User-agent: other\nDisallow: /\n"
+
+    assert _allowed(monkeypatch, robots, "/x") is True
+
+
+def test_empty_disallow_allows_everything(monkeypatch: pytest.MonkeyPatch) -> None:
+    robots = "User-agent: *\nDisallow:\n"
+
+    assert _allowed(monkeypatch, robots, "/x") is True
+
+
+def test_bom_crlf_comments_and_key_case_are_tolerated(monkeypatch: pytest.MonkeyPatch) -> None:
+    robots = (
+        "\ufeffUSER-AGENT: *  # everyone\r\nSitemap: https://ex.com/s.xml\r\ndisallow: /p # x\r\n"
+    )
+
+    assert _allowed(monkeypatch, robots, "/p/1") is False
+    assert _allowed(monkeypatch, robots, "/q") is True
+
+
+def test_percent_encoding_is_normalised_on_both_sides(monkeypatch: pytest.MonkeyPatch) -> None:
+    robots = "User-agent: *\nDisallow: /caf%c3%a9\nDisallow: /naïve\n"
+
+    assert _allowed(monkeypatch, robots, "/café/x") is False
+    assert _allowed(monkeypatch, robots, "/caf%C3%A9") is False
+    assert _allowed(monkeypatch, robots, "/na%C3%AFve") is False
+
+
+def test_escaped_unreserved_characters_are_decoded_before_matching(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    robots = "User-agent: *\nDisallow: /~user\nDisallow: /a%2A\n"
+
+    assert _allowed(monkeypatch, robots, "/%7Euser/x") is False  # %7E is "~" (unreserved)
+    assert _allowed(monkeypatch, robots, "/a%2a") is False  # reserved: stays an escape
+    assert _allowed(monkeypatch, robots, "/abc") is True  # an escaped * is not a wildcard
