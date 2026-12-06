@@ -14,11 +14,18 @@ permissions:
 jobs:
   ci:
     runs-on: ubuntu-latest
+    # Test the oldest supported Python (requires-python) and the newest, so the
+    # run no longer depends on whichever python3 the runner image ships.
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
+          python-version: ${{ matrix.python }}
       - run: uv sync --frozen
       - run: make ci
       - run: make audit
