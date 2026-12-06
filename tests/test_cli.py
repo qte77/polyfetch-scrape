@@ -1251,7 +1251,7 @@ def test_discover_ssrf_on_derived_url_exits_2(monkeypatch: pytest.MonkeyPatch) -
 def test_fetch_json_missing_browser_emits_error_schema(monkeypatch: pytest.MonkeyPatch) -> None:
     """#312: `fetch --tier patchright --json` with no browser installed prints the JSON
     error object on stdout (not a traceback) and points to `polyfetch doctor --fix`."""
-    pw = MagicMock()
+    pw = MagicMock(spec=pw_sync.Playwright)
     pw.chromium.launch.side_effect = pw_sync.Error(
         "BrowserType.launch: Executable doesn't exist at /x/chrome\n╔═ patchright install ═╗"
     )
