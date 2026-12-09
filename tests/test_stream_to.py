@@ -22,10 +22,17 @@ import pytest
 from click.testing import Result
 from typer.testing import CliRunner
 
-from polyfetch_scrape._backends import FingerprintBlock, _stream, curl_backend, httpx_backend
+from polyfetch_scrape._backends import (
+    FingerprintBlock,
+    _stream,
+    curl_backend,
+    httpx_backend,
+    patchright_backend,
+)
 from polyfetch_scrape.cli import app
 from polyfetch_scrape.client import fetch
 from polyfetch_scrape.errors import FetchError
+from polyfetch_scrape.response import Response
 from polyfetch_scrape.retry import RetryPolicy
 from tests.conftest import REAL_GETADDRINFO
 
@@ -317,9 +324,82 @@ def test_stream_to_unfollowed_redirect_is_returned_without_a_file(
     assert list(tmp_path.iterdir()) == []
 
 
-def test_stream_to_is_rejected_on_the_patchright_tier(tmp_path: Path) -> None:
-    with pytest.raises(FetchError, match="patchright"):
-        fetch("https://example.com/", tier="patchright", stream_to=tmp_path / "x")
+_RENDERED = b"<html><body>rendered</body></html>"
+
+
+def _rendered(status: int = 200, body: bytes = _RENDERED) -> Response:
+    return Response(
+        url="https://example.com/",
+        status=status,
+        headers={"content-type": "text/html"},
+        body=body,
+        content_type="text/html",
+        backend="patchright",
+    )
+
+
+def _stub_patchright(monkeypatch: pytest.MonkeyPatch, result: Response | Exception) -> None:
+    def fake(*_args: object, **_kwargs: object) -> Response:
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(patchright_backend, "attempt", fake)
+
+
+def test_stream_to_saves_the_rendered_page_on_the_patchright_tier(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #313: no body stream, so the rendered document is written once the render is done.
+    _stub_patchright(monkeypatch, _rendered())
+    target = tmp_path / "page.html"
+
+    resp = fetch("https://example.com/", tier="patchright", stream_to=target)
+
+    assert target.read_bytes() == _RENDERED
+    assert resp.body == b""
+    assert resp.saved_to == target
+    assert resp.saved_size == len(_RENDERED)
+    assert resp.saved_sha256 == hashlib.sha256(_RENDERED).hexdigest()
+    assert [p.name for p in tmp_path.iterdir()] == ["page.html"]
+
+
+def test_stream_to_patchright_failure_leaves_an_existing_file_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_patchright(monkeypatch, FetchError("render failed"))
+    target = tmp_path / "page.html"
+    target.write_bytes(b"old")
+
+    with pytest.raises(FetchError, match="render failed"):
+        fetch("https://example.com/", tier="patchright", stream_to=target)
+
+    assert target.read_bytes() == b"old"
+    assert [p.name for p in tmp_path.iterdir()] == ["page.html"]
+
+
+def test_stream_to_patchright_empty_render_saves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_patchright(monkeypatch, _rendered(body=b""))
+
+    with pytest.raises(FetchError, match="nothing saved"):
+        fetch("https://example.com/", tier="patchright", stream_to=tmp_path / "page.html")
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_stream_to_patchright_non_2xx_is_returned_without_a_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Same as the streaming tiers: a non-2xx (e.g. a 304) is returned as-is, nothing saved.
+    _stub_patchright(monkeypatch, _rendered(status=304, body=b""))
+
+    resp = fetch("https://example.com/", tier="patchright", stream_to=tmp_path / "page.html")
+
+    assert resp.status == 304
+    assert resp.saved_to is None
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_stream_to_needs_an_existing_parent_directory(tmp_path: Path) -> None:
@@ -552,16 +632,18 @@ def test_stream_to_curl_unfollowed_redirect_is_returned_without_a_file(
     assert list(tmp_path.iterdir()) == []
 
 
-def test_stream_to_escalation_reaching_patchright_fails_without_a_file(
-    base_url: str, tmp_path: Path
+def test_stream_to_escalation_reaching_patchright_saves_the_rendered_page(
+    base_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # httpx 403 -> curl_cffi 403 -> patchright, which has no body stream: FetchError, no file.
-    target = tmp_path / "pkg.zip"
+    # httpx 403 -> curl_cffi 403 -> patchright renders: only the rendered page is saved.
+    _stub_patchright(monkeypatch, _rendered())
+    target = tmp_path / "page.html"
 
-    with pytest.raises(FetchError, match="patchright"):
-        fetch(f"{base_url}/forbidden", stream_to=target, retry=_ONE)
+    resp = fetch(f"{base_url}/forbidden", stream_to=target, retry=_ONE)
 
-    assert list(tmp_path.iterdir()) == []
+    assert resp.backend == "patchright"
+    assert target.read_bytes() == _RENDERED
+    assert [p.name for p in tmp_path.iterdir()] == ["page.html"]
 
 
 def test_curl_stream_deadline_uses_the_modules_own_clock(
@@ -735,16 +817,38 @@ def test_cli_short_o_is_an_alias_for_output(base_url: str, tmp_path: Path) -> No
     assert target.read_bytes() == _PAYLOAD
 
 
-def test_cli_output_escalating_to_patchright_exits_nonzero_without_a_file(
-    base_url: str, tmp_path: Path
+def test_cli_output_on_patchright_writes_only_the_rendered_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Default tier range: httpx 403 -> curl_cffi 403 -> patchright cannot stream.
-    target = tmp_path / "pkg.zip"
+    # #313: --output on the browser tier, the xvfb-run case: stdout carries only the JSON
+    # summary, the file only the rendered HTML.
+    _stub_patchright(monkeypatch, _rendered())
+    target = tmp_path / "page.html"
 
     result = _CLI.invoke(
-        app, ["fetch", f"{base_url}/forbidden", "--max-attempts", "1", "--output", str(target)]
+        app, ["fetch", "https://example.com/", "--tier", "patchright", "-o", str(target), "--json"]
+    )
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["saved_to"] == str(target)
+    assert payload["saved_size"] == len(_RENDERED)
+    assert payload["saved_sha256"] == hashlib.sha256(_RENDERED).hexdigest()
+    assert target.read_bytes() == _RENDERED
+
+
+def test_cli_output_on_patchright_failure_prints_error_json_without_a_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_patchright(monkeypatch, FetchError("chromium is not installed"))
+    target = tmp_path / "page.html"
+
+    result = _CLI.invoke(
+        app, ["fetch", "https://example.com/", "--tier", "patchright", "-o", str(target), "--json"]
     )
 
     assert result.exit_code == 1
-    assert "patchright" in result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["error_type"] == "FetchError"
+    assert "chromium is not installed" in payload["message"]
     assert list(tmp_path.iterdir()) == []

@@ -432,7 +432,8 @@ def fetch_cmd(
         typer.Option(
             "--output",
             "-o",
-            help="Stream a 2xx body to FILE instead of memory (httpx/curl_cffi tiers). "
+            help="Save a 2xx body to FILE instead of memory: streamed on the httpx/curl_cffi "
+            "tiers, the rendered page once the render is done on patchright. "
             "Exit 1 and no partial file on any failure; an existing FILE stays as it was.",
         ),
     ] = None,
