@@ -7,6 +7,7 @@
 
 **Setup:**
 
+- `make setup` — the one setup entry point: checks `uv` is present, then syncs dev deps; idempotent, no sudo, safe to re-run (the polyforge host runs it on every attach; #318)
 - `make setup_dev` — sync dev deps via `uv`
 - `make setup_browsers` — one-off; install Patchright Chromium (~300 MB; required only for the patchright tier)
 - `make doctor` — check the browser-tier Chromium is installed and install it if missing (idempotent; handy when borrowing polyfetch's venv, where the Chromium cache can get wiped). Set `PLAYWRIGHT_BROWSERS_PATH` to put the browser on a roomier volume — see [`USING.md`](USING.md)
@@ -34,6 +35,7 @@
 
 | Command | Purpose | Notes |
 |---|---|---|
+| `make setup` | Check uv is present, then sync dev deps | Idempotent, non-interactive, no sudo; what the polyforge host runs on attach. Leaves out the browser (`setup_browsers`) |
 | `make setup_uv` | Bootstrap uv + sync frozen deps | Only target that uses `pip` (one-line bootstrap) |
 | `make setup_dev` | Sync dev deps via uv | |
 | `make setup_browsers` | Install Patchright Chromium | Required only for patchright tier; ~300 MB |

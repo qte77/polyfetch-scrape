@@ -99,7 +99,7 @@ Every command and flag (request bodies, device emulation, video/HAR, `--headed`,
 
 ### Development
 
-`make setup_dev && make validate` (plus `make audit`). Full workflow, command reference and release pipeline: [`CONTRIBUTING.md`](CONTRIBUTING.md); agent rules: [`AGENTS.md`](AGENTS.md).
+`make setup && make validate` (plus `make audit`). `make setup` needs `uv` and is safe to re-run; the browser stays on demand (`make setup_browsers`). There is no devcontainer here: in a Codespace on [polyforge-orchestrator](https://github.com/qte77/polyforge-orchestrator) the host runs `make setup` for this repo on every attach, and a Codespace opened on this repo directly runs no setup, so run it yourself. Full workflow, command reference and release pipeline: [`CONTRIBUTING.md`](CONTRIBUTING.md); agent rules: [`AGENTS.md`](AGENTS.md).
 
 ## How it compares
 
