@@ -120,13 +120,20 @@ def launch_chromium(pw: Any, opts: RenderOptions) -> Any:
     so ``fetch --json`` reports it in the error schema instead of a raw traceback.
     """
     try:
-        return pw.chromium.launch(headless=opts.headless)
+        return pw.chromium.launch(**_launch_kwargs(opts))
     except PwError as exc:
         first_line = (str(exc).strip().splitlines() or [repr(exc)])[0]
         raise FetchError(
             f"patchright: could not launch Chromium ({first_line}); "
             "if the browser is missing, run `polyfetch doctor --fix`"
         ) from exc
+
+
+def _launch_kwargs(opts: RenderOptions) -> dict[str, Any]:
+    """``chromium.launch`` keywords; ``args`` only when flags were given (#333)."""
+    if opts.browser_args:
+        return {"headless": opts.headless, "args": list(opts.browser_args)}
+    return {"headless": opts.headless}
 
 
 def _run_attempt_tolerating_disconnect(
@@ -170,7 +177,7 @@ def _relaunch_if_disconnected(pw: Any, browser: Any, opts: RenderOptions) -> Any
     with contextlib.suppress(PwError):  # best-effort; it's already disconnected
         browser.close()
     try:
-        return pw.chromium.launch(headless=opts.headless)
+        return pw.chromium.launch(**_launch_kwargs(opts))
     except PwError as exc:
         raise BrowserCrashed(
             f"patchright: failed to relaunch the browser after a crash: {exc}"

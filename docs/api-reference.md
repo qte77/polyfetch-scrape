@@ -41,7 +41,7 @@ A single call runs the three-tier fallback chain (or the pinned `tier`) and retu
 - The parent directory must exist and the target must not be a directory (`FetchError` before any request otherwise); an existing file at the target is replaced only by a complete download (the temp file is `fsync`ed before the rename, so the target never holds unflushed data), and the saved file gets the same mode a plain write would. A symlinked target is replaced by a regular file; the file it pointed to is left untouched. A local disk error (create, write, flush, close, rename, temp-file removal) raises `FetchError` and is not retried. There is no size cap, as with a buffered body.
 - The CLI exposes it as `polyfetch fetch <url> --output FILE` (below); `--show-body` still buffers.
 
-CLI: `polyfetch fetch <url> --output FILE` saves like `stream_to=` (exit `1` and no partial file on any failure, an unfollowed redirect or a `304` included; `--json` adds `saved_to`/`saved_size`/`saved_sha256`; #303). `polyfetch fetch <url> [--device NAME] [--viewport WxH] [--color-scheme light|dark|no-preference] [--user-agent STR] [--locale STR] [--video-out DIR] [--har-out FILE] [--headed] [--storage-state FILE]` — the patchright-tier emulation/video/HAR/launch/session flags (`--headed` launches Chromium headed instead of headless; default headless — clears some anti-bot challenges a headless launch never does, #190; `--storage-state FILE` resumes a session from a saved Playwright storage-state JSON file, #200); `--json` additionally surfaces `screenshot_b64` (PNG), `video_path` and `har_path` (recordings) when requested, and `request_user_agent` (the UA actually sent, when cheaply knowable — on `fetch` and every `bulk` line; #198). `[--json-body VALUE | --data VALUE]` attach a request body (`VALUE` is a literal string, `@path`, or `@-` for stdin) — mutually exclusive, httpx/curl_cffi-tier only. `cookies=`/`extra_http_headers=` are Python-API-only (`render_session`/`RenderOptions`) — no CLI flag shape fits a cookie list or a repeatable header yet. Full flag list: [USING.md](../USING.md).
+CLI: `polyfetch fetch <url> --output FILE` saves like `stream_to=` (exit `1` and no partial file on any failure, an unfollowed redirect or a `304` included; `--json` adds `saved_to`/`saved_size`/`saved_sha256`; #303). `polyfetch fetch <url> [--device NAME] [--viewport WxH] [--color-scheme light|dark|no-preference] [--user-agent STR] [--locale STR] [--video-out DIR] [--har-out FILE] [--headed] [--browser-arg FLAG]... [--storage-state FILE]` — the patchright-tier emulation/video/HAR/launch/session flags (`--headed` launches Chromium headed instead of headless; default headless — clears some anti-bot challenges a headless launch never does, #190; `--browser-arg` passes an extra Chromium flag through, repeatable, #333; `--storage-state FILE` resumes a session from a saved Playwright storage-state JSON file, #200); `--json` additionally surfaces `screenshot_b64` (PNG), `video_path` and `har_path` (recordings) when requested, and `request_user_agent` (the UA actually sent, when cheaply knowable — on `fetch` and every `bulk` line; #198). `[--json-body VALUE | --data VALUE]` attach a request body (`VALUE` is a literal string, `@path`, or `@-` for stdin) — mutually exclusive, httpx/curl_cffi-tier only. `cookies=`/`extra_http_headers=` are Python-API-only (`render_session`/`RenderOptions`) — no CLI flag shape fits a cookie list or a repeatable header yet. Full flag list: [USING.md](../USING.md).
 
 ## Throttle (optional per-host rate limit)
 
@@ -79,6 +79,7 @@ RenderOptions(
     record_har_mode="minimal",
     record_har_content="omit",
     headless=True,
+    browser_args=(),
     storage_state=None,
     cookies=(),
     extra_http_headers=None,
@@ -119,12 +120,17 @@ RenderOptions(
 # headless=True|False — launch Chromium headless (default) or headed. A headed launch is
 #     heavier but clears some anti-bot challenges a headless launch never does (#190); on a
 #     display-less host (e.g. CI) run it under `xvfb-run -a` to stay unattended.
+# browser_args=("--lang=de", ...) — extra Chromium command-line flags, passed unchanged to
+#     chromium.launch(args=...) (#333). A pass-through: polyfetch neither picks nor validates
+#     flags, and a flag Chromium rejects surfaces as Chromium's error. Not ignored off the
+#     browser tier: fetch() raises ValueError if the tier range excludes patchright.
+#     CLI: --browser-arg=FLAG, repeatable (a usage error, exit 2, on such a range).
 # RESOURCE NOTE: video recording (record_video_dir, above) is already opt-in — zero overhead
 #     unless requested. Headless Chromium itself still needs adequate memory and a workable
 #     /dev/shm; a starved host can crash the render target mid-navigation ("Target crashed" /
 #     "Page crashed") or take the whole browser process down with it (e.g. TargetClosedError)
 #     rather than failing cleanly — Chromium's own --disable-dev-shm-usage flag exists for a
-#     too-small /dev/shm (not plumbed through here; out of scope for #183's narrow retry fix).
+#     too-small /dev/shm (pass it with browser_args / --browser-arg; not set by default).
 #     Either failure is now retried like a navigation timeout inside the existing RetryPolicy
 #     loop (a whole-browser death additionally relaunches the browser before the next
 #     attempt); once every attempt ends this way, fetch() raises BrowserCrashed (see
@@ -214,7 +220,7 @@ with render_session(url, *, wait_until="domcontentloaded", timeout=30.0,
 #   can't be read, or isn't valid JSON — checked before the browser even launches.
 ```
 
-`device`/`viewport`/`color_scheme`/`user_agent`/`locale`/`record_video_dir`/`record_video_size`/`record_har_path`/`record_har_mode`/`record_har_content`/`headless`/`storage_state`/`cookies`/`extra_http_headers`/`capture_network` mirror the same-named `RenderOptions` fields above — set at launch/`new_context()` time, same emulation/video/HAR/launch/session/capture semantics. `viewport` and `record_video_size` are plain `(width, height)` pixel tuples (e.g. `(1280, 720)`), **not** a `RenderOptions`/dict — passing an `options=` kwarg raises `TypeError`. `submit()` presses Enter on the focused element. **Caveat:** `s.console_errors` / `s.network_failures` / `s.network_log` reflect only *this* process's network — same runner-network caveat as `Response` below. **Security:** a HAR records every request/response header, including `Cookie` and `Authorization` — treat `s.har_path`'s file as a credentials-bearing artifact once an authenticated session is in play. A `storage_state` file (passed in, or written by `save_storage_state`) holds the same kind of live session credentials — handle it identically. `s.network_log` never records bodies or header values, so there is nothing to redact there.
+`device`/`viewport`/`color_scheme`/`user_agent`/`locale`/`record_video_dir`/`record_video_size`/`record_har_path`/`record_har_mode`/`record_har_content`/`headless`/`storage_state`/`cookies`/`extra_http_headers`/`capture_network` mirror the same-named `RenderOptions` fields above — set at launch/`new_context()` time, same emulation/video/HAR/launch/session/capture semantics. `browser_args` isn't a session keyword yet: a session launches Chromium without extra flags. `viewport` and `record_video_size` are plain `(width, height)` pixel tuples (e.g. `(1280, 720)`), **not** a `RenderOptions`/dict — passing an `options=` kwarg raises `TypeError`. `submit()` presses Enter on the focused element. **Caveat:** `s.console_errors` / `s.network_failures` / `s.network_log` reflect only *this* process's network — same runner-network caveat as `Response` below. **Security:** a HAR records every request/response header, including `Cookie` and `Authorization` — treat `s.har_path`'s file as a credentials-bearing artifact once an authenticated session is in play. A `storage_state` file (passed in, or written by `save_storage_state`) holds the same kind of live session credentials — handle it identically. `s.network_log` never records bodies or header values, so there is nothing to redact there.
 
 `save_storage_state(path)` persists the session's current cookies + localStorage to `path`, creating the parent directory first (Patchright does **not** create it for a storage-state path the way it does for `screenshot`/`pdf`/`video`). Must be called **inside** the `with` block: the context — and its storage — is gone once it exits, and a call after exit raises `FetchError` instead of a raw driver error against the already-closed context (#200; mirrors the #199 video-path-after-close ordering bug, in reverse).
 
