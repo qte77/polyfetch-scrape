@@ -161,10 +161,19 @@ def test_screenshot_on_exception_and_teardown(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_goto_timeout_raises_fetcherror(monkeypatch: pytest.MonkeyPatch) -> None:
-    _make_session_chain(monkeypatch, goto_side_effect=pw_sync.TimeoutError("nav timeout"))
+    _page, context, browser, pw = _make_session_chain(
+        monkeypatch, goto_side_effect=pw_sync.TimeoutError("nav timeout")
+    )
 
-    with pytest.raises(FetchError), render_session("https://example.com"):
+    with (
+        pytest.raises(FetchError, match="navigation timed out"),
+        render_session("https://example.com"),
+    ):
         pass
+
+    context.close.assert_called_once()
+    browser.close.assert_called_once()
+    pw.stop.assert_called_once()
 
 
 def test_render_session_exported_from_package_root() -> None:
