@@ -2415,3 +2415,53 @@ def test_patchright_backend_launch_failure_raises_fetch_error_pointing_to_doctor
     assert "polyfetch doctor --fix" in message
     assert "\n" not in message  # the installer box is dropped
     page.goto.assert_not_called()
+
+
+# --------------------------------------------------------------------------- #
+# Chromium launch args pass-through (#333)
+# --------------------------------------------------------------------------- #
+
+
+def test_patchright_backend_passes_browser_args_to_launch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page, _ = _make_pw_chain(monkeypatch)
+
+    patchright_backend.attempt(
+        method="GET",
+        url="https://example.com",
+        headers=None,
+        timeout=5.0,
+        policy=RetryPolicy(max_attempts=1),
+        render=RenderOptions(browser_args=("--lang=de", "--enable-logging")),
+    )
+
+    page._test_chromium.launch.assert_called_once_with(
+        headless=True, args=["--lang=de", "--enable-logging"]
+    )
+
+
+def test_patchright_backend_relaunch_keeps_browser_args(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    response_ok = MagicMock(spec=pw_sync.Response)
+    response_ok.status = 200
+    response_ok.all_headers.return_value = {"content-type": "text/html"}
+    page, _ = _make_pw_chain(
+        monkeypatch,
+        goto_side_effect=[pw_sync.Error("Page.goto: Target crashed"), response_ok],
+    )
+    page._test_browser.is_connected.return_value = False
+
+    patchright_backend.attempt(
+        method="GET",
+        url="https://example.com",
+        headers=None,
+        timeout=5.0,
+        policy=RetryPolicy(max_attempts=2),
+        render=RenderOptions(browser_args=("--lang=de",)),
+    )
+
+    assert page._test_chromium.launch.call_count == 2
+    for call in page._test_chromium.launch.call_args_list:
+        assert call.kwargs == {"headless": True, "args": ["--lang=de"]}

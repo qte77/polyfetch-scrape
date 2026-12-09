@@ -245,6 +245,41 @@ def test_fetch_headless_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     assert render.headless is True  # type: ignore[attr-defined]
 
 
+def test_fetch_browser_arg_is_repeatable(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, object] = {}
+
+    def fake(url: str, **kwargs: object) -> Response:
+        captured.update(kwargs)
+        return _ok(url=url)
+
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch", fake)
+
+    result = runner.invoke(
+        app,
+        ["fetch", "https://x.test", "--browser-arg=--lang=de", "--browser-arg", "--enable-logging"],
+    )
+
+    assert result.exit_code == 0, result.output
+    render = captured["render"]
+    assert render.browser_args == ("--lang=de", "--enable-logging")  # type: ignore[attr-defined]
+
+
+def test_fetch_browser_arg_on_non_browser_tier_is_a_usage_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def no_request(*args: object, **kwargs: object) -> Response:
+        raise AssertionError("no request may be sent")
+
+    monkeypatch.setattr("polyfetch_scrape._backends.httpx_backend.attempt", no_request)
+
+    result = runner.invoke(
+        app, ["fetch", "https://x.test", "--tier", "httpx", "--browser-arg=--lang=de"]
+    )
+
+    assert result.exit_code == 2
+    assert "browser_args" in result.output
+
+
 def test_fetch_headed_flag_builds_render_options(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, object] = {}
 

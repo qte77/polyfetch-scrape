@@ -660,3 +660,27 @@ def test_fetch_acquires_throttle_before_backend(monkeypatch: pytest.MonkeyPatch)
 
     # Throttle is consulted once, for the request URL, before the backend runs.
     assert events == ["acquire:https://ex.test/p", "httpx"]
+
+
+# --- browser_args outside the browser tier (#333) -------------------------------------
+
+
+@pytest.mark.parametrize(
+    "tier_kwargs",
+    [{"tier": "httpx"}, {"tier": "curl_cffi"}, {"max_tier": "curl_cffi"}],
+)
+def test_fetch_rejects_browser_args_when_patchright_cannot_run(
+    monkeypatch: pytest.MonkeyPatch, tier_kwargs: dict[str, str]
+) -> None:
+    def no_request(*args: object, **kwargs: object) -> Response:
+        raise AssertionError("no request may be sent")
+
+    monkeypatch.setattr("polyfetch_scrape._backends.httpx_backend.attempt", no_request)
+    monkeypatch.setattr("polyfetch_scrape._backends.curl_backend.attempt", no_request)
+
+    with pytest.raises(ValueError, match="browser_args"):
+        fetch(
+            "https://example.com",
+            render=RenderOptions(browser_args=("--lang=de",)),
+            **tier_kwargs,  # type: ignore[arg-type]
+        )
