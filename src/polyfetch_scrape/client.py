@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -9,6 +10,7 @@ from polyfetch_scrape._backends import (
     httpx_backend,
     patchright_backend,
 )
+from polyfetch_scrape._backends._stream import save_body
 from polyfetch_scrape.errors import AuthRequired, BrowserCrashed, FetchError, GoneError, LegalBlock
 from polyfetch_scrape.render_options import RenderAction, RenderOptions, Screenshot
 from polyfetch_scrape.response import Response
@@ -42,13 +44,6 @@ _BODY_ON_PATCHRIGHT_MSG = (
 # Patchright has no per-hop pinning primitive (#240 scope a is httpx/curl_cffi only;
 # see utils/_ssrf.py's module docstring) — a pin passed with tier="patchright" (or a
 # tier range that resolves to it) must fail loudly, not silently drop the pin.
-# The patchright tier renders a page in a browser; it has no body stream to write to
-# disk, so stream_to is confined to the httpx/curl_cffi tiers (#261).
-_STREAM_ON_PATCHRIGHT_MSG = (
-    "stream_to is not supported on the patchright tier (no body stream); "
-    "streamed downloads are limited to the httpx/curl_cffi tiers: {url}"
-)
-
 _PIN_ON_PATCHRIGHT_MSG = (
     "pinned_ip/pinned_host are not supported on the patchright tier (no per-hop "
     "pinning primitive): {url}"
@@ -261,10 +256,19 @@ def _dispatch(
             pinned_host=pinned_host,
             stream_to=stream_to,
         )
-    if stream_to is not None:
-        raise FetchError(_STREAM_ON_PATCHRIGHT_MSG.format(url=url))
     if json is not None or content is not None:
         raise FetchError(_BODY_ON_PATCHRIGHT_MSG.format(url=url))
     if pinned_ip is not None:
         raise FetchError(_PIN_ON_PATCHRIGHT_MSG.format(url=url))
-    return patchright_backend.attempt(method, url, headers, timeout, policy, render=render)
+    resp = patchright_backend.attempt(method, url, headers, timeout, policy, render=render)
+    return resp if stream_to is None else _save_rendered(resp, stream_to, url)
+
+
+def _save_rendered(resp: Response, stream_to: Path, url: str) -> Response:
+    """``stream_to`` on the patchright tier (#313): a browser has no body stream, so the
+    rendered document is written once the render is done, with the streaming tiers'
+    no-partial-file guarantee. A non-2xx is returned as-is with nothing saved."""
+    if not 200 <= resp.status < 300:
+        return resp
+    size, sha256 = save_body(resp.status, resp.body, stream_to, url)
+    return replace(resp, body=b"", saved_to=stream_to, saved_size=size, saved_sha256=sha256)

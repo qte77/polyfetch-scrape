@@ -1,9 +1,11 @@
-"""Streaming a 2xx body to disk for ``fetch(stream_to=...)`` (#261).
+"""Saving a 2xx body to disk for ``fetch(stream_to=...)`` (#261).
 
-Shared by the httpx and curl_cffi tiers. The body is written to a temp file in the
-target's own directory and moved onto the target with :func:`os.replace` only after
-the transfer completed with at least one byte, so the target path never holds a
-partial download: a failed or empty transfer leaves it absent, or as it was.
+Shared by all three tiers: httpx and curl_cffi stream the body in chunks; patchright has
+no body stream, so it writes the rendered document once the render is done (#313). The
+body is written to a temp file in the target's own directory and moved onto the target
+with :func:`os.replace` only after the transfer completed with at least one byte, so the
+target path never holds a partial download: a failed or empty transfer leaves it absent,
+or as it was.
 """
 
 import hashlib
@@ -51,6 +53,16 @@ def save_streamed_body(
     if is_suspected_soft_block(method, status, b"", content_type):
         return None
     raise FetchError(f"empty {status} body, nothing saved to {target}: {url}", status=status)
+
+
+def save_body(status: int, body: bytes, target: Path, url: str) -> tuple[int, str]:
+    """Write an in-memory 2xx body to ``target`` with the same no-partial-file guarantee
+    as :func:`save_streamed_body`; return ``(size, sha256 hex)``. An empty body raises
+    ``FetchError``: there is nothing to save."""
+    size, digest = _write_atomically((body,), target)
+    if not size:
+        raise FetchError(f"empty {status} body, nothing saved to {target}: {url}", status=status)
+    return size, digest
 
 
 def _write_atomically(chunks: Iterable[bytes], target: Path) -> tuple[int, str]:
