@@ -33,17 +33,17 @@ recipes in the consumer.
 
 ## How a consumer borrows it
 
-Env-borrow via `uv run --directory` — the full contract (commands, `--json` schema, exit
+Env-borrow via `uv run --project` — the full contract (commands, `--json` schema, exit
 codes, stable surface) is in [`USING.md`](../USING.md). The one-line shape:
 
 ```bash
-uv run --directory <polyfetch> polyfetch fetch <url> --json
+uv run --project <polyfetch> polyfetch fetch <url> --json
 ```
 
 `<polyfetch>` is the consumer's checkout of this repo (git submodule or sibling clone). It
 runs in polyfetch's **own** `.venv`; the consumer's environment is never touched. Consumers
 pick one of two modes — out-of-process (call the CLI, parse `--json`; recommended for agents)
-or in-clone script (`uv run --directory <polyfetch> python /abs/script.py` for the full
+or in-clone script (`uv run --project <polyfetch> python script.py` for the full
 Python API). See [`USING.md`](../USING.md) for both.
 
 ## Promotion rule — when a consumer need becomes core
