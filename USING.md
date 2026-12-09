@@ -233,7 +233,7 @@ Some pages sit behind a JavaScript bot check (an interstitial such as "Just a mo
 ```bash
 xvfb-run -a uv run --project <polyfetch> polyfetch fetch <url> --tier patchright --headed \
   --device "Desktop Chrome" --wait-until load \
-  --wait-for-function "!document.title.includes('Just a moment')" \
+  --wait-for-function '!document.title.includes("Just a moment")' \
   --output page.html --json
 ```
 
