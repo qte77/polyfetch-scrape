@@ -92,6 +92,10 @@ def fetch(
     # `render` (RenderOptions) is the patchright-tier surface; `wait_for_selector` is a
     # back-compat convenience that seeds it when no explicit `render` is given.
     render = render if render is not None else RenderOptions(wait_for_selector=wait_for_selector)
+    if render.browser_args and hi != "patchright":
+        raise ValueError(
+            f"browser_args need the patchright tier, but the tier range ends at {hi}: {url}"
+        )
     active = _TIER_ORDER[_tier_index(lo) : _tier_index(hi) + 1]
     # Proactive per-host spacing before the request (spaces distinct fetch() calls; internal
     # retries/tier-escalation within one call already honor Retry-After / backoff).

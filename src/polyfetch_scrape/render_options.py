@@ -92,6 +92,12 @@ class RenderOptions:
       but clears some anti-bot challenges a headless launch never does (#190) — on a
       display-less host (e.g. CI) run it under ``xvfb-run -a`` to stay unattended. Also
       threads through ``render_session``/``RenderSession``.
+    - ``browser_args``: extra Chromium command-line flags, passed unchanged to the launch
+      (``chromium.launch(args=...)``), e.g. ``("--lang=de",)``. A pass-through only:
+      polyfetch neither picks nor validates flags, and a flag Chromium rejects surfaces as
+      Chromium's own error. Unlike the other options here it is not silently ignored when
+      no browser can run: ``fetch()`` raises ``ValueError`` if the tier range excludes
+      patchright (#333).
     - ``storage_state``: a Playwright storage-state path or mapping (cookies + localStorage),
       applied at ``new_context()`` time so the session is authenticated from the **first**
       navigation. Capture one with ``RenderSession.save_storage_state(path)``, then reuse it
@@ -162,6 +168,7 @@ class RenderOptions:
     record_har_mode: HarMode = "minimal"
     record_har_content: HarContent = "omit"
     headless: bool = True
+    browser_args: tuple[str, ...] = ()
     storage_state: str | Path | Mapping[str, Any] | None = None
     cookies: tuple[Mapping[str, Any], ...] = ()
     extra_http_headers: Mapping[str, str] | None = None

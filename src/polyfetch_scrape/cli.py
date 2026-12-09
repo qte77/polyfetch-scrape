@@ -251,6 +251,7 @@ def _build_render_options(
     har_out: Path | None,
     headless: bool,
     storage_state: Path | None,
+    browser_args: list[str] | None,
 ) -> RenderOptions:
     return RenderOptions(
         wait_until=wait_until,  # type: ignore[arg-type]
@@ -266,6 +267,7 @@ def _build_render_options(
         record_har_path=har_out,
         headless=headless,
         storage_state=storage_state,
+        browser_args=tuple(browser_args or ()),
     )
 
 
@@ -362,6 +364,15 @@ def fetch_cmd(
             "(e.g. CI) run it under `xvfb-run -a` to stay unattended.",
         ),
     ] = False,
+    browser_arg: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--browser-arg",
+            help="Browser tier: an extra Chromium command-line flag, passed through unchanged; "
+            "repeatable (--browser-arg=--lang=de). A usage error when the tier range "
+            "excludes patchright.",
+        ),
+    ] = None,
     storage_state: Annotated[
         Path | None,
         typer.Option(
@@ -458,6 +469,7 @@ def fetch_cmd(
         har_out=har_out,
         headless=not headed,
         storage_state=storage_state,
+        browser_args=browser_arg,
     )
     try:
         resp = fetch(
