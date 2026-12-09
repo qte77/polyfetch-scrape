@@ -1,4 +1,4 @@
-.PHONY: setup_uv setup_dev setup_browsers doctor lint_src lint_tests type_check complexity \
+.PHONY: setup setup_uv setup_dev setup_browsers doctor lint_src lint_tests type_check complexity \
         audit test test_e2e test_coverage validate ci quick_validate probe probe_bulk hunt \
         discover demo_tiers render screencast changelog_new changelog_preview changelog_release help
 .DEFAULT_GOAL := help
@@ -6,6 +6,12 @@
 
 # MARK: SETUP
 
+
+setup:  ## Idempotent, no-sudo dev setup (the polyforge host runs it on every attach); needs uv
+	@command -v uv > /dev/null 2>&1 || { \
+		echo "uv not found: install it without sudo (https://docs.astral.sh/uv/getting-started/installation/), then re-run make setup" >&2; \
+		exit 1; }
+	@$(MAKE) --no-print-directory setup_dev
 
 setup_uv:  ## Install uv and sync frozen deps (bootstrap-only pip usage)
 	pip install uv -q
