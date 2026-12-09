@@ -222,6 +222,36 @@ If the cache path (or a parent such as `~/.cache`) is a symlink into a wiped dir
 
 After a patchright upgrade (e.g. 1.63 = Chromium 153), run `polyfetch doctor --fix` again: a newer patchright needs its matching Chromium build.
 
+## Bot checks and challenges
+
+Some pages sit behind a JavaScript bot check (an interstitial such as "Just a moment…") that only a real browser can pass. polyfetch has the pieces to try; this section says how to recognise the case and how to combine them. It doesn't solve CAPTCHAs (out of scope, see [`README.md`](README.md)).
+
+**Recognise it.** A `403` on every tier, or a `200` whose page title is the challenge's, may be a JavaScript check. It can also be the reputation of your egress IP (a data-centre range, for example), which no browser setting fixes; see [#228](https://github.com/qte77/polyfetch-scrape/issues/228).
+
+**Combine the flags.** Headed Chromium on the browser tier, under `xvfb-run -a` on a host without a display, waiting until the challenge title is gone:
+
+```bash
+xvfb-run -a uv run --project <polyfetch> polyfetch fetch <url> --tier patchright --headed \
+  --device "Desktop Chrome" --wait-until load \
+  --wait-for-function "!document.title.includes('Just a moment')" \
+  --output page.html --json
+```
+
+- Use the title your target's challenge actually shows in `--wait-for-function`.
+- Expect it to be flaky: one reported run from a data-centre host passed in about 2 of 4 attempts (2026-12-08, not re-checked here). Retry with a backoff rather than in a tight loop.
+- Use `--output` rather than `--show-body > FILE`: `xvfb-run` merges stderr into stdout, so an error would land in the file. `--output` writes only the page and no file on failure ([#313](https://github.com/qte77/polyfetch-scrape/issues/313)).
+- A host without a GPU still shows automation tells that a headed launch doesn't hide; [#179](https://github.com/qte77/polyfetch-scrape/issues/179) tracks a report of them.
+
+**Reuse a session.** Pass the check once in a headed `render_session(..., headless=False)`, save it with `RenderSession.save_storage_state(path)`, then pass that file to later runs with `--storage-state FILE` (the authenticated-sessions recipe in [`docs/scripting.md`](docs/scripting.md) shows both halves). Reuse it from the same host and with the same `--device`/`--user-agent`. Whether a clearance survives a change of IP or user agent depends on the vendor and isn't checked here.
+
+**When nothing works.** The remaining routes are an equivalent official source (an API, a feed, a data dump), a proxy ([#228](https://github.com/qte77/polyfetch-scrape/issues/228), proposal), a person-assisted takeover in a headed browser ([#59](https://github.com/qte77/polyfetch-scrape/issues/59)) or an archived capture. An opt-in archive fallback is planned in [#332](https://github.com/qte77/polyfetch-scrape/issues/332). Until then, if you read a Wayback Machine capture yourself, these traps were observed on 2026-12-09 ([#329](https://github.com/qte77/polyfetch-scrape/issues/329)):
+
+- An undated snapshot URL (`/web/2026/<url>`) answers with a `302`. The default first tier (httpx) doesn't follow redirects, so a default fetch returns the `302`, with the target in `redirect_to`, rather than the page.
+- The availability API's `closest` capture isn't always the newest; the CDX API (`/cdx/search/cdx?url=<url>&output=json&limit=-1`) lists the newest last.
+- A dated snapshot URL serves the Wayback viewer page. The `id_` form (`/web/<timestamp>id_/<url>`) returns the original bytes.
+
+Date anything read from a capture to the capture's timestamp, not the fetch date: an old capture says nothing about the page today.
+
 ## Gotchas
 
 - **Large downloads**: `--show-body` and a plain `fetch()` hold the whole body in memory. From Python, `fetch(url, stream_to=Path(...))` writes it to disk in chunks and only ever leaves a complete file at that path (httpx/curl_cffi tiers; the browser tier has no body stream and writes the rendered page once the render is done, #313; [`docs/api-reference.md` § `fetch`](docs/api-reference.md#fetch), [#261](https://github.com/qte77/polyfetch-scrape/issues/261)). The CLI does the same with `polyfetch fetch <url> --output FILE` (also `-o`; add `--max-tier curl_cffi` to keep a large download from escalating to the browser tier, which holds the whole page in memory). It exits `1` on any failure, an unfollowed redirect or a `304` included (the reason goes to stderr), and never leaves a partial file: an existing `FILE` stays as it was. It cannot be combined with `--show-body` (exit `2`). With `--json` the summary carries `saved_to`, `saved_size` and `saved_sha256` ([#303](https://github.com/qte77/polyfetch-scrape/issues/303)).
