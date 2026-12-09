@@ -79,6 +79,7 @@ RenderOptions(
     record_har_mode="minimal",
     record_har_content="omit",
     headless=True,
+    browser_args=(),
     storage_state=None,
     cookies=(),
     extra_http_headers=None,
@@ -119,12 +120,17 @@ RenderOptions(
 # headless=True|False — launch Chromium headless (default) or headed. A headed launch is
 #     heavier but clears some anti-bot challenges a headless launch never does (#190); on a
 #     display-less host (e.g. CI) run it under `xvfb-run -a` to stay unattended.
+# browser_args=("--lang=de", ...) — extra Chromium command-line flags, passed unchanged to
+#     chromium.launch(args=...) (#333). A pass-through: polyfetch neither picks nor validates
+#     flags, and a flag Chromium rejects surfaces as Chromium's error. Not ignored off the
+#     browser tier: fetch() raises ValueError if the tier range excludes patchright.
+#     CLI: --browser-arg=FLAG, repeatable (a usage error, exit 2, on such a range).
 # RESOURCE NOTE: video recording (record_video_dir, above) is already opt-in — zero overhead
 #     unless requested. Headless Chromium itself still needs adequate memory and a workable
 #     /dev/shm; a starved host can crash the render target mid-navigation ("Target crashed" /
 #     "Page crashed") or take the whole browser process down with it (e.g. TargetClosedError)
 #     rather than failing cleanly — Chromium's own --disable-dev-shm-usage flag exists for a
-#     too-small /dev/shm (not plumbed through here; out of scope for #183's narrow retry fix).
+#     too-small /dev/shm (pass it with browser_args / --browser-arg; not set by default).
 #     Either failure is now retried like a navigation timeout inside the existing RetryPolicy
 #     loop (a whole-browser death additionally relaunches the browser before the next
 #     attempt); once every attempt ends this way, fetch() raises BrowserCrashed (see
