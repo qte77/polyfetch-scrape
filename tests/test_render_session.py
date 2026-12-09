@@ -309,6 +309,39 @@ def test_launches_headed_when_requested(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 # --------------------------------------------------------------------------- #
+# Setup failures (#312 follow-up): a failed launch is a FetchError with the doctor
+# hint, and any setup failure stops the driver instead of leaking it.
+# --------------------------------------------------------------------------- #
+
+
+def test_missing_browser_raises_fetch_error_with_doctor_hint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _page, _context, _browser, pw = _make_session_chain(monkeypatch)
+    pw.chromium.launch.side_effect = pw_sync.Error(
+        "BrowserType.launch: Executable doesn't exist at /x/chrome\n╔══ box ══╗"
+    )
+
+    with pytest.raises(FetchError, match=r"Executable doesn't exist.*polyfetch doctor --fix"):
+        render_session("https://example.com").__enter__()
+
+    pw.stop.assert_called_once()
+
+
+def test_setup_failure_after_launch_closes_browser_and_driver(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _page, _context, browser, pw = _make_session_chain(monkeypatch)
+    browser.new_context.side_effect = pw_sync.Error("new_context failed")
+
+    with pytest.raises(pw_sync.Error, match="new_context failed"):
+        render_session("https://example.com").__enter__()
+
+    browser.close.assert_called_once()
+    pw.stop.assert_called_once()
+
+
+# --------------------------------------------------------------------------- #
 # Authenticated sessions (#200): storage_state, cookies, extra_http_headers
 # --------------------------------------------------------------------------- #
 
