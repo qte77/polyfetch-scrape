@@ -30,6 +30,7 @@ from polyfetch_scrape._backends.patchright_backend import (
     capture_screenshot,
     context_kwargs,
     finalize_network_capture,
+    launch_chromium,
     validate_storage_state,
 )
 from polyfetch_scrape._platform import ensure_browser_tier_supported
@@ -114,7 +115,17 @@ class RenderSession:
         ensure_browser_tier_supported()
         validate_storage_state(self._opts.storage_state)
         self._pw = sync_playwright().start()
-        self._browser = self._pw.chromium.launch(headless=self._opts.headless)
+        try:
+            self._open()
+        except BaseException:
+            # __exit__ never runs when __enter__ raises: close what was opened here, so a
+            # failed launch or navigation doesn't leak the browser and driver (#312).
+            self._teardown()
+            raise
+        return self
+
+    def _open(self) -> None:
+        self._browser = launch_chromium(self._pw, self._opts)
         self._context = self._browser.new_context(**context_kwargs(self._pw, self._opts))
         apply_cookies(self._context, self._opts)
         if self._opts.extra_http_headers:
@@ -133,9 +144,7 @@ class RenderSession:
         try:
             self.page.goto(self._url, wait_until=self._wait_until, timeout=self._timeout_ms)
         except PwTimeoutError as exc:
-            self._teardown()
             raise FetchError(f"render_session: navigation timed out: {self._url}") from exc
-        return self
 
     def __exit__(self, exc_type: object, exc: object, tb: object) -> bool:
         if exc_type is not None:

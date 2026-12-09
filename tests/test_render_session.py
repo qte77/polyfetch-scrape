@@ -161,10 +161,19 @@ def test_screenshot_on_exception_and_teardown(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_goto_timeout_raises_fetcherror(monkeypatch: pytest.MonkeyPatch) -> None:
-    _make_session_chain(monkeypatch, goto_side_effect=pw_sync.TimeoutError("nav timeout"))
+    _page, context, browser, pw = _make_session_chain(
+        monkeypatch, goto_side_effect=pw_sync.TimeoutError("nav timeout")
+    )
 
-    with pytest.raises(FetchError), render_session("https://example.com"):
+    with (
+        pytest.raises(FetchError, match="navigation timed out"),
+        render_session("https://example.com"),
+    ):
         pass
+
+    context.close.assert_called_once()
+    browser.close.assert_called_once()
+    pw.stop.assert_called_once()
 
 
 def test_render_session_exported_from_package_root() -> None:
@@ -306,6 +315,39 @@ def test_launches_headed_when_requested(monkeypatch: pytest.MonkeyPatch) -> None
         pass
 
     pw.chromium.launch.assert_called_once_with(headless=False)
+
+
+# --------------------------------------------------------------------------- #
+# Setup failures (#312 follow-up): a failed launch is a FetchError with the doctor
+# hint, and any setup failure stops the driver instead of leaking it.
+# --------------------------------------------------------------------------- #
+
+
+def test_missing_browser_raises_fetch_error_with_doctor_hint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _page, _context, _browser, pw = _make_session_chain(monkeypatch)
+    pw.chromium.launch.side_effect = pw_sync.Error(
+        "BrowserType.launch: Executable doesn't exist at /x/chrome\n╔══ box ══╗"
+    )
+
+    with pytest.raises(FetchError, match=r"Executable doesn't exist.*polyfetch doctor --fix"):
+        render_session("https://example.com").__enter__()
+
+    pw.stop.assert_called_once()
+
+
+def test_setup_failure_after_launch_closes_browser_and_driver(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _page, _context, browser, pw = _make_session_chain(monkeypatch)
+    browser.new_context.side_effect = pw_sync.Error("new_context failed")
+
+    with pytest.raises(pw_sync.Error, match="new_context failed"):
+        render_session("https://example.com").__enter__()
+
+    browser.close.assert_called_once()
+    pw.stop.assert_called_once()
 
 
 # --------------------------------------------------------------------------- #

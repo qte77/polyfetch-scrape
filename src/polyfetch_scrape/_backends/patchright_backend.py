@@ -69,7 +69,7 @@ def attempt(
 
     with sync_playwright() as pw:
         ctx_kwargs = context_kwargs(pw, opts)
-        browser = _launch(pw, opts)
+        browser = launch_chromium(pw, opts)
         try:
             for attempt_idx in range(policy.max_attempts):
                 last = _run_attempt_tolerating_disconnect(
@@ -110,8 +110,9 @@ def attempt(
     raise FetchError(msg, **diag) from last.error
 
 
-def _launch(pw: Any, opts: RenderOptions) -> Any:
-    """Launch Chromium; a launch failure becomes a ``FetchError`` (#312).
+def launch_chromium(pw: Any, opts: RenderOptions) -> Any:
+    """Launch Chromium; a launch failure becomes a ``FetchError`` (#312). Shared with
+    ``render_session``.
 
     The commonest cause is a missing browser (a wiped cache). Patchright's own message
     is a multi-line box suggesting ``patchright install``; keep only its first line (it
