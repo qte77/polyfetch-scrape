@@ -62,7 +62,7 @@
 
 Direct CLI (when `make` doesn't fit): `uv run polyfetch fetch URL [options]` and `uv run polyfetch bulk FILE [options]`. Run `uv run polyfetch --help` for the full surface.
 
-Consuming polyfetch from **another** project or an agent *without installing it* (env-borrow via `uv run --directory`, no venv poison): see [`USING.md`](USING.md).
+Consuming polyfetch from **another** project or an agent *without installing it* (env-borrow via `uv run --project`, no venv poison): see [`USING.md`](USING.md).
 
 ## Tooling discipline
 

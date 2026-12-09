@@ -6,19 +6,20 @@ Machine-facing usage contract for **calling polyfetch from another project or ag
 ## TL;DR — one command
 
 ```bash
-uv run --directory <polyfetch> polyfetch fetch <url> --json
+uv run --project <polyfetch> polyfetch fetch <url> --json
 ```
 
 - `<polyfetch>` = your checkout of this repo — a git submodule (e.g. `vendor/polyfetch-scrape`) or a sibling clone.
 - Runs in the clone's **own** `.venv` (auto-synced from its lock on first run). Your environment is never touched.
-- Hide the ceremony: `alias polyfetch='uv run --directory <polyfetch> polyfetch'`.
+- Hide the ceremony: `alias polyfetch='uv run --project <polyfetch> polyfetch'`.
 
 ## Why env-borrow (not `uv add`)
 
 - `uv add git+https://github.com/qte77/polyfetch-scrape` (it is not on PyPI) pulls polyfetch **and its heavy deps** (patchright, curl_cffi, httpx) into *your* lockfile → poison.
-- `uv run --directory <polyfetch> …` keeps all of that inside the clone. Two ways to consume:
+- `uv run --project <polyfetch> …` keeps all of that inside the clone. Two ways to consume:
   - **out-of-process** (recommended for agents): call the CLI, parse `--json`.
-  - **in-clone script**: `uv run --directory <polyfetch> python /abs/path/script.py` → full Python API, run with the clone's interpreter. Pass **absolute paths** — `--directory` makes CWD the clone.
+  - **in-clone script**: `uv run --project <polyfetch> python path/to/script.py` → full Python API, run with the clone's interpreter. Relative paths (the script path and any files it writes) resolve against **your** working directory.
+- Use `--project`, not `--directory`: `--directory` switches the working directory to the clone first, so a relative path such as `-o page.html` writes into the clone instead of your directory ([#327](https://github.com/qte77/polyfetch-scrape/issues/327)).
 
 ## Scripting substrate
 
@@ -205,7 +206,7 @@ with render_session(url) as s:
 `fetch(url)` tries httpx → curl_cffi (browser TLS/JA3) → Patchright (headless Chromium); `--tier` pins one. Tier 3 needs the browser binary **once, in the clone**:
 
 ```bash
-uv run --directory <polyfetch> patchright install chromium   # ~300 MB; tiers 1–2 don't need it
+uv run --project <polyfetch> patchright install chromium   # ~300 MB; tiers 1–2 don't need it
 ```
 
 Not on Alpine/musl, though — patchright has no `musllinux` wheel there. `polyfetch doctor` detects this and exits non-zero with the workaround instead of a cryptic launch failure; see [`docs/api-reference.md`](docs/api-reference.md#cli-only-commands). Tiers 1–2 (httpx, curl_cffi) are unaffected.
@@ -214,7 +215,7 @@ Not on Alpine/musl, though — patchright has no `musllinux` wheel there. `polyf
 
 ```bash
 export PLAYWRIGHT_BROWSERS_PATH=/tmp/ms-playwright
-uv run --directory <polyfetch> polyfetch doctor --fix   # installs into $PLAYWRIGHT_BROWSERS_PATH
+uv run --project <polyfetch> polyfetch doctor --fix   # installs into $PLAYWRIGHT_BROWSERS_PATH
 ```
 
 If the cache path (or a parent such as `~/.cache`) is a symlink into a wiped directory, as in a devcontainer whose `/tmp` cache was cleared, `doctor` names the dangling symlink and its target, and `doctor --fix` creates the target before installing.
@@ -224,9 +225,9 @@ After a patchright upgrade (e.g. 1.63 = Chromium 153), run `polyfetch doctor --f
 ## Gotchas
 
 - **Large downloads**: `--show-body` and a plain `fetch()` hold the whole body in memory. From Python, `fetch(url, stream_to=Path(...))` writes it to disk in chunks and only ever leaves a complete file at that path (httpx/curl_cffi tiers; [`docs/api-reference.md` § `fetch`](docs/api-reference.md#fetch), [#261](https://github.com/qte77/polyfetch-scrape/issues/261)). The CLI does the same with `polyfetch fetch <url> --output FILE` (also `-o`; httpx/curl_cffi tiers, so add `--max-tier curl_cffi` to keep an escalation from reaching the browser tier, which cannot stream). It exits `1` on any failure, an unfollowed redirect or a `304` included (the reason goes to stderr), and never leaves a partial file: an existing `FILE` stays as it was. It cannot be combined with `--show-body` (exit `2`). With `--json` the summary carries `saved_to`, `saved_size` and `saved_sha256` ([#303](https://github.com/qte77/polyfetch-scrape/issues/303)).
-- **Extra deps for an in-clone script**: `uv run --directory <polyfetch> --with <dep> python /abs/script.py` — ephemeral, never touches the clone's lock.
+- **Extra deps for an in-clone script**: `uv run --project <polyfetch> --with <dep> python script.py` — ephemeral, never touches the clone's lock.
 - **Harmless warning** when run from inside your own activated venv: `VIRTUAL_ENV=… does not match the project environment … will be ignored`. Informational.
-- **Editor/type support without installing**: point pyright `extraPaths` at `<polyfetch>/src`; execute via `uv run --directory`.
+- **Editor/type support without installing**: point pyright `extraPaths` at `<polyfetch>/src`; execute via `uv run --project`.
 - **Opt-in robots.txt compliance**: `utils.robots.is_allowed(url, user_agent="*")` fetches
   and parses the origin's `/robots.txt` and reports allow/deny; dual-use, so
   `fetch()`/`discover()` never call it automatically (#147). Its own RFC 9309 matcher (`*`,
