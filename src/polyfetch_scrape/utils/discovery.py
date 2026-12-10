@@ -254,7 +254,8 @@ def json_ld_blocks(html: str) -> list[Json]:
 
     A page's own machine-readable summary: a 200 page behind an in-page sign-in modal can
     still carry its full content here. Best effort and bounded: a malformed block or one
-    over 256 KB is skipped, and at most 32 blocks are returned.
+    over 256 KB is skipped (so is one nested too deeply to parse), and at most 32 blocks
+    are returned. ``discover``'s ``json_ld_types`` come from the same bounded parse.
     """
     blocks: list[Json] = []
     for raw in _LDJSON_RE.findall(html):
@@ -262,8 +263,8 @@ def json_ld_blocks(html: str) -> list[Json]:
             continue
         try:
             blocks.append(json.loads(raw))
-        except (ValueError, TypeError):
-            continue  # malformed JSON-LD block → skip
+        except (ValueError, TypeError, RecursionError):
+            continue  # malformed or too deeply nested JSON-LD block → skip
         if len(blocks) == _JSONLD_MAX_BLOCKS:
             break
     return blocks

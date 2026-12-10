@@ -262,3 +262,14 @@ def test_json_ld_blocks_caps_the_number_of_blocks() -> None:
     html = '<script type="application/ld+json">{"@type": "Event"}</script>' * 40
 
     assert len(json_ld_blocks(html)) == 32
+
+
+def test_json_ld_blocks_skips_a_too_deeply_nested_block() -> None:
+    # Under the size cap, but deep enough to make json.loads raise RecursionError.
+    deep = "[" * 100_000
+    html = (
+        f'<script type="application/ld+json">{deep}</script>'
+        '<script type="application/ld+json">{"@type": "Event"}</script>'
+    )
+
+    assert json_ld_blocks(html) == [{"@type": "Event"}]
