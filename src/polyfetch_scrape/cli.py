@@ -21,7 +21,7 @@ from polyfetch_scrape.render_options import ColorScheme, RenderOptions
 from polyfetch_scrape.response import Response
 from polyfetch_scrape.retry import RetryPolicy
 from polyfetch_scrape.throttle import Throttle
-from polyfetch_scrape.utils.discovery import DiscoveredSources, discover
+from polyfetch_scrape.utils.discovery import DiscoveredSources, discover, json_ld_blocks
 
 
 class _TierChoice(StrEnum):
@@ -434,6 +434,14 @@ def fetch_cmd(
         ),
     ] = None,
     json_output: Annotated[bool, typer.Option("--json", help="Emit JSON instead of text")] = False,
+    jsonld: Annotated[
+        bool,
+        typer.Option(
+            "--jsonld",
+            help="With --json: add the page's parsed JSON-LD blocks as `jsonld` (malformed or "
+            "oversized blocks skipped, at most 32). Not with --show-body or --output.",
+        ),
+    ] = False,
     show_body: Annotated[
         bool,
         typer.Option("--show-body", help="Print the raw response body instead of the summary"),
@@ -452,6 +460,7 @@ def fetch_cmd(
     """Fetch a single URL through the fallback chain."""
     if output is not None and show_body:
         raise typer.BadParameter("use --output or --show-body, not both")
+    _check_jsonld(jsonld, json_output=json_output, in_memory=output is None and not show_body)
     policy = RetryPolicy(max_attempts=max_attempts)
     body_json, body_content = _resolve_body(json_body, data)
     _ensure_output_dirs(screenshot_out, video_out, har_out)
@@ -503,7 +512,14 @@ def fetch_cmd(
         show_body=show_body,
         output=output,
         screenshot_out=screenshot_out,
+        jsonld=jsonld,
     )
+
+
+def _check_jsonld(jsonld: bool, *, json_output: bool, in_memory: bool) -> None:
+    """``--jsonld`` reads the in-memory body into the ``--json`` summary (#314)."""
+    if jsonld and not (json_output and in_memory):
+        raise typer.BadParameter("--jsonld needs --json, and not --show-body or --output")
 
 
 def _emit_fetch_result(
@@ -513,6 +529,7 @@ def _emit_fetch_result(
     show_body: bool,
     output: Path | None,
     screenshot_out: Path | None,
+    jsonld: bool = False,
 ) -> None:
     """Everything ``fetch`` prints or writes once the fetch has succeeded."""
     if screenshot_out is not None and resp.screenshot is not None:
@@ -537,6 +554,8 @@ def _emit_fetch_result(
         # Surface the recorded HAR's path (--har-out is the exact destination, so this is
         # mostly a convenience echo). Absent when not recording.
         payload["har_path"] = str(resp.har_path)
+    if jsonld:
+        payload["jsonld"] = json_ld_blocks(resp.body.decode("utf-8", errors="replace"))
     typer.echo(json.dumps(payload) if json_output else _format_text(payload))
 
 
