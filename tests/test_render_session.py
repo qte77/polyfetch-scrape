@@ -536,3 +536,24 @@ def test_capture_network_marks_inflight_request_unfinished_at_teardown(
 
     assert s.network_log[0]["status"] is None
     assert s.network_log[0]["error"] == "unfinished at close"
+
+
+def test_read_only_session_routes_before_the_page_opens(monkeypatch: pytest.MonkeyPatch) -> None:
+    _page, context, browser, _pw = _make_session_chain(monkeypatch)
+
+    with render_session("https://example.com/posts/a", read_only=True):
+        pass
+
+    assert browser.new_context.call_args.kwargs["service_workers"] == "block"
+    names = [c[0] for c in context.mock_calls]
+    assert names.index("route") < names.index("new_page")
+    assert context.route.call_args.args[0] == "**/*"
+
+
+def test_session_not_read_only_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    _page, context, _browser, _pw = _make_session_chain(monkeypatch)
+
+    with render_session("https://example.com/posts/a"):
+        pass
+
+    context.route.assert_not_called()
