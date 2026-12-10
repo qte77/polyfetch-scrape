@@ -566,3 +566,45 @@ def test_session_not_read_only_by_default(monkeypatch: pytest.MonkeyPatch) -> No
         pass
 
     context.route.assert_not_called()
+
+
+def test_fingerprint_report_one_evaluate_in_isolated_world(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#179: diagnostic only -- exactly one evaluate, Patchright's default isolated world
+    (never isolated_context=False), no CDP session, no extra navigation."""
+    page, context, *_ = _make_session_chain(monkeypatch)
+    page.evaluate.return_value = {
+        "webgl_vendor": None,
+        "webgl_renderer": None,
+        "webdriver": False,
+        "user_agent": "HeadlessChrome/130",
+        "plugins": 0,
+        "mime_types": 0,
+        "languages": ["en-US"],
+        "outer_width": 0,
+        "outer_height": 0,
+    }
+
+    with render_session("https://example.com") as s:
+        report = s.fingerprint_report()
+
+    page.evaluate.assert_called_once()
+    assert "isolated_context" not in page.evaluate.call_args.kwargs
+    context.new_cdp_session.assert_not_called()
+    page.goto.assert_called_once()
+    assert set(report) == {"signals", "tells"}
+    assert report["signals"] == page.evaluate.return_value
+    assert {"webgl_unavailable", "headless_ua", "no_plugins", "zero_outer_size"} <= set(
+        report["tells"]
+    )
+
+
+def test_fingerprint_report_after_close_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    _make_session_chain(monkeypatch)
+
+    with render_session("https://example.com") as s:
+        pass
+
+    with pytest.raises(FetchError, match="closed"):
+        s.fingerprint_report()
