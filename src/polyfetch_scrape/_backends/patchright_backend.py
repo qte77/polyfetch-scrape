@@ -271,7 +271,7 @@ def context_kwargs(pw: Any, opts: RenderOptions) -> dict[str, Any]:
         kwargs["record_har_content"] = opts.record_har_content
     if opts.storage_state is not None:
         kwargs["storage_state"] = opts.storage_state
-    if opts.read_only:
+    if opts.read_only or opts.block_internal:
         # Routes don't see requests a service worker intercepts, so block service workers.
         kwargs["service_workers"] = "block"
     return kwargs
@@ -299,7 +299,47 @@ def attach_read_only_guard(context: Any, url: str, opts: RenderOptions) -> None:
         if blocked:
             route.abort()
         else:
-            route.continue_()
+            # fallback, not continue_: continue_ ends the handler chain, which would skip
+            # the block_internal guard when that one is registered first (#240 b).
+            route.fallback()
+
+    context.route("**/*", handle)
+
+
+def attach_internal_guard(context: Any, opts: RenderOptions) -> None:
+    """With ``opts.block_internal``, abort every http(s) request to an internal address (#240 b).
+
+    Call before the first ``new_page()``. Each http(s) request URL goes through
+    ``utils._ssrf.resolve_pinned(seed_is_internal=False)``: an internal literal, an
+    internal resolved answer (any one of several), a hostless URL, an unresolvable
+    name, or a verdict that raises all abort (fail closed, unlike the httpx/curl
+    guard, which fails open on an unresolvable name). Public hosts and non-http(s)
+    schemes (``data:``, ``blob:``, ``about:``) call ``route.fallback()``, so this
+    guard chains with ``read_only``'s whatever the registration order.
+
+    Not closed: DNS rebinding (this check resolves, then Chromium resolves again),
+    redirect hops after the first URL (routes see only that one), WebSocket and
+    WebRTC traffic. Details: ``RenderOptions.block_internal``.
+    """
+    if not opts.block_internal:
+        return
+
+    def handle(route: Any, request: Any) -> None:
+        # Lazy: _ssrf imports client, which imports _backends (see curl_backend.py).
+        from polyfetch_scrape.utils._ssrf import resolve_pinned
+
+        try:
+            url = str(request.url)
+            # None = hostless or unresolvable: no verified address, so fail closed.
+            blocked = urlsplit(url).scheme in ("http", "https") and (
+                resolve_pinned(url, seed_is_internal=False) is None
+            )
+        except Exception:  # fail closed on any verdict error
+            blocked = True
+        if blocked:
+            route.abort()
+        else:
+            route.fallback()
 
     context.route("**/*", handle)
 
@@ -414,6 +454,7 @@ def _attempt_once(
 ) -> _Attempt:
     context = browser.new_context(**context_kwargs)
     attach_read_only_guard(context, url, opts)
+    attach_internal_guard(context, opts)
     apply_cookies(context, opts)
     merged_headers = _merge_extra_headers(opts.extra_http_headers, headers)
     if merged_headers:

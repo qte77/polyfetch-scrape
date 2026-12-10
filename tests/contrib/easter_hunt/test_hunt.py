@@ -62,7 +62,7 @@ def test_safe_fetch_swallows_fingerprintblock_subclass(monkeypatch: pytest.Monke
 def test_safe_fetch_passes_timeout_through(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, float] = {}
 
-    def spy(url: str, *, timeout: float) -> Response:
+    def spy(url: str, *, timeout: float, **_kw: object) -> Response:
         captured["timeout"] = timeout
         return _resp(url)
 
@@ -149,7 +149,7 @@ def test_hunt_builds_urls_seed_major_path_minor_without_double_slash(
 def test_hunt_passes_timeout_to_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, float] = {}
 
-    def spy(url: str, *, timeout: float) -> Response:
+    def spy(url: str, *, timeout: float, **_kw: object) -> Response:
         captured["timeout"] = timeout
         return _resp(url)
 
@@ -356,3 +356,28 @@ def test_hunt_default_detectors_are_the_three_detectors() -> None:
     )
 
     assert (html_comments, weird_headers, wellknown_present) == DETECTORS
+
+
+# --------------------------------------------------------------------------- #
+# browser-tier internal guard (#240 b)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    ("seed", "expected"),
+    [("https://a.test/", True), ("http://127.0.0.1:8000/", False)],
+    ids=["external-seed-blocks-internal", "internal-seed-trusted"],
+)
+def test_hunt_sets_block_internal_from_the_seed(
+    seed: str, expected: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    renders: list[object] = []
+
+    def spy(url: str, *, render: object = None, **_kw: object) -> Response:
+        renders.append(render)
+        return _resp(url)
+
+    monkeypatch.setattr(_FETCH, spy)
+    hunt([seed], paths=["/"])
+
+    assert [getattr(r, "block_internal", None) for r in renders] == [expected]

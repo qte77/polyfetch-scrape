@@ -155,6 +155,17 @@ class RenderOptions:
       workers are blocked, so the route sees every http(s) request. Not covered: a redirect the
       browser follows after an allowed request, and WebSocket traffic. A guard, not a
       sandbox: the page's scripts still run. Off by default.
+    - ``block_internal``: abort every http(s) request of the context whose host is an
+      internal address (#240 part b), so a page cannot make the browser reach loopback,
+      link-local or cloud-metadata (169.254.169.254, 100.100.100.200), private or
+      otherwise non-global addresses (IPv4-mapped IPv6 included). Each request URL is
+      resolved through the shared SSRF guard; an unresolvable or hostless URL, or a guard
+      error, aborts too (fail closed). Service workers are blocked so the route sees every
+      http(s) request. Composes with ``read_only``. No-op on the httpx/curl_cffi tiers.
+      Not covered, so it is a guard and not a sandbox: DNS rebinding (the guard resolves,
+      then Chromium resolves again), redirect hops after the first URL (a route handler
+      sees only that URL), WebSocket and WebRTC traffic, and requests the guard misses
+      are still sent. A pinning CONNECT proxy is the full fix. Off by default.
     """
 
     wait_until: WaitUntil = "domcontentloaded"
@@ -182,3 +193,4 @@ class RenderOptions:
     extra_http_headers: Mapping[str, str] | None = None
     capture_network: bool = False
     read_only: bool = False
+    block_internal: bool = False

@@ -9,20 +9,22 @@ blocked, so a caller can point ``hunt()`` at a local dev server. Only when a see
 external does a URL derived from it (a path, a redirect target) get checked; an
 internal seed means everything reachable from it is trusted too.
 
-**Not yet pinned (#240).** Unlike ``utils.sitemap``/``utils.discovery`` (migrated to
+**Partly pinned (#240).** Unlike ``utils.sitemap``/``utils.discovery`` (migrated to
 ``utils._ssrf.guarded_fetch``, which pins + re-checks every hop), ``_safe_fetch`` still
 calls the bare ``fetch()`` with no ``max_tier``, so the full ``httpx`` → ``curl_cffi`` →
-``patchright`` chain stays active — ``guarded_fetch`` cannot reach the ``patchright``
-tier as designed (no per-hop pinning primitive there), so capping ``hunt()`` at
-``curl_cffi`` to use it would silently remove its ability to detect JS-rendered content
-on a fingerprint-blocked external seed. DNS rebinding therefore remains out of scope
-here, and a redirect is still checked post-hoc via ``check_redirect`` rather than
-pinned per hop. Owner decision on #240 (2026-11-14): keep the ``patchright`` tier and
-accept this documented residual gap (an attacker-triggered fingerprint block can
-escalate ``hunt()`` straight to the unpinned ``patchright`` tier) rather than cap
-``max_tier="curl_cffi"`` and lose that capability, until the opt-in browser route
-guard (#240 scope (b)) lands. See ``utils/_ssrf.py`` for the guard this module still
-uses directly.
+``patchright`` chain stays active (capping at ``curl_cffi`` would remove ``hunt()``'s
+ability to detect JS-rendered content on a fingerprint-blocked seed; owner decision
+2026-11-14). For an external seed the fetch passes ``RenderOptions(block_internal=True)``
+(#240 part b): on the ``patchright`` tier every http(s) request, subresources and iframes
+included, is aborted when its host is internal, unresolvable or hostless. An internal seed
+gets no guard.
+
+Still open: the ``httpx`` and ``curl_cffi`` tiers stay unpinned (DNS rebinding, and a
+redirect is checked only post-hoc via ``check_redirect``); on the browser tier rebinding
+stays open too (the guard resolves, then Chromium resolves again), redirect hops after the
+first URL are not re-checked, WebSocket and WebRTC are not covered, and a request the guard
+misses is still sent. A pinning CONNECT proxy is the only full fix. See ``utils/_ssrf.py``
+for the guard this module also uses directly.
 """
 
 from collections.abc import Iterable
@@ -32,6 +34,7 @@ from polyfetch_scrape.client import fetch
 from polyfetch_scrape.contrib.easter_hunt.detectors import DETECTORS, Detector
 from polyfetch_scrape.contrib.easter_hunt.finding import Finding
 from polyfetch_scrape.errors import FetchError
+from polyfetch_scrape.render_options import RenderOptions
 from polyfetch_scrape.response import Response
 from polyfetch_scrape.utils._ssrf import check_redirect, check_ssrf, is_seed_internal
 
@@ -44,7 +47,9 @@ def _safe_fetch(url: str, *, timeout: float, seed_is_internal: bool) -> Response
     silently skipped. No-op when the seed is internal (see the module docstring).
     """
     try:
-        response = fetch(url, timeout=timeout)
+        response = fetch(
+            url, timeout=timeout, render=RenderOptions(block_internal=not seed_is_internal)
+        )
     except FetchError:
         return None
     check_redirect(url, response, seed_is_internal=seed_is_internal)
