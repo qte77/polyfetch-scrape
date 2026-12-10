@@ -11,6 +11,7 @@
 - `make setup_dev` — sync dev deps via `uv`
 - `make setup_browsers` — one-off; install Patchright Chromium (~300 MB; required only for the patchright tier)
 - `make doctor` — check the browser-tier Chromium is installed and install it if missing (idempotent; handy when borrowing polyfetch's venv, where the Chromium cache can get wiped). Set `PLAYWRIGHT_BROWSERS_PATH` to put the browser on a roomier volume — see [`USING.md`](USING.md)
+- `make docker_build` / `make docker_smoke` — build the container image and smoke-test it (needs Docker; CI runs it via `.github/workflows/docker.yml`)
 
 **Inner loop:**
 
@@ -60,6 +61,8 @@
 | `make discover URL=... [JSON=1]` | Discover a site's structured entrypoints (sitemaps/feeds/llms.txt/JSON-LD) | Wraps `polyfetch discover` |
 | `make hunt [URL=...] [SEEDS=file] [JSON=1] [WELLKNOWN=1]` | Scan fetched pages for notable artifacts (`easter_hunt` contrib) | Default seeds: `examples/easter-hunt-seeds.txt` |
 | `make render [URL=... ] [OUT=dir] [DEVICE=name] [COLOR_SCHEME=light\|dark] [VIDEO_OUT=dir]` | Render a dynamic page + screenshot via Patchright; also demos device/color-scheme emulation + video recording | Wraps `examples/render_screenshot.py`; needs `make setup_browsers` |
+| `make docker_build [DOCKER_IMAGE=name:tag]` | Build the `polyfetch` container target | Needs Docker; see [`USING.md`](USING.md#container-image) |
+| `make docker_smoke` | Build, then run doctor, headed doctor under xvfb, a non-root check and one fixture fetch per tier inside the image | Needs Docker; run by `docker.yml`, which never pushes |
 | `make help` | Show all recipes | |
 
 Direct CLI (when `make` doesn't fit): `uv run polyfetch fetch URL [options]` and `uv run polyfetch bulk FILE [options]`. Run `uv run polyfetch --help` for the full surface.
