@@ -9,6 +9,7 @@ import http.server
 import json
 import os
 import socket
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -705,3 +706,14 @@ def test_patchright_crash_mid_attempt_retries_into_a_fresh_context_and_succeeds(
 
     assert resp.status == 200
     assert crashed["done"] is True
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="DISPLAY is a Linux/X11 concept")
+def test_headed_render_session_without_display_raises_display_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#59: no display -> a FetchError naming the display, not the doctor hint."""
+    monkeypatch.delenv("DISPLAY", raising=False)
+    with pytest.raises(FetchError, match="display") as excinfo:
+        render_session("about:blank", headless=False).__enter__()
+    assert "doctor" not in str(excinfo.value)

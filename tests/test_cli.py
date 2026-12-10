@@ -1674,3 +1674,145 @@ def test_archive_fallback_saves_the_capture_to_output(
     payload = json.loads(result.stdout)
     assert payload["saved_to"] == str(out)
     assert payload["archived_at"] == "2026-12-09T17:46:11+00:00"
+
+
+# --------------------------------------------------------------------------- #
+# takeover (#59): a person passes the check in a headed window; the state is saved
+# --------------------------------------------------------------------------- #
+
+
+class _FakeTakeoverSession:
+    def __init__(self, *, wait_error: Exception | None = None, save_error: Exception | None = None):
+        self.wait_error = wait_error
+        self.save_error = save_error
+        self.calls: list[tuple[str, str]] = []
+
+    def __enter__(self) -> "_FakeTakeoverSession":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def wait_for_function(self, expression: str) -> None:
+        self.calls.append(("wait", expression))
+        if self.wait_error is not None:
+            raise self.wait_error
+
+    def save_storage_state(self, path: Any) -> None:
+        self.calls.append(("save", str(path)))
+        if self.save_error is not None:
+            raise self.save_error
+
+
+def _patch_takeover(
+    monkeypatch: pytest.MonkeyPatch, session: _FakeTakeoverSession
+) -> dict[str, Any]:
+    seen: dict[str, Any] = {}
+
+    def _fake(url: str, **kwargs: Any) -> _FakeTakeoverSession:
+        seen["url"] = url
+        seen["kwargs"] = kwargs
+        return session
+
+    monkeypatch.setattr("polyfetch_scrape.cli.render_session", _fake)
+    return seen
+
+
+def test_takeover_enter_saves_state_headed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    session = _FakeTakeoverSession()
+    seen = _patch_takeover(monkeypatch, session)
+    state = tmp_path / "state.json"
+
+    result = runner.invoke(app, ["takeover", "https://example.com", "--save-state", str(state)], "\n")
+
+    assert result.exit_code == 0
+    assert seen["kwargs"]["headless"] is False
+    assert seen["kwargs"]["timeout"] == 300
+    assert session.calls == [("save", str(state))]
+    assert "saved" in result.output
+
+
+def test_takeover_wait_for_function_reads_no_stdin(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    session = _FakeTakeoverSession()
+    _patch_takeover(monkeypatch, session)
+    state = tmp_path / "state.json"
+
+    result = runner.invoke(
+        app,
+        ["takeover", "https://example.com", "--save-state", str(state), "--wait-for-function", "1"],
+    )  # no input: a stdin read would hit EOF and abort
+
+    assert result.exit_code == 0
+    assert session.calls == [("wait", "1"), ("save", str(state))]
+
+
+def test_takeover_wait_timeout_exits_1_without_saving(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    session = _FakeTakeoverSession(wait_error=pw_sync.TimeoutError("Timeout 300000ms exceeded"))
+    _patch_takeover(monkeypatch, session)
+
+    result = runner.invoke(
+        app,
+        [
+            "takeover",
+            "https://example.com",
+            "--save-state",
+            str(tmp_path / "s.json"),
+            "--wait-for-function",
+            "1",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert ("save", str(tmp_path / "s.json")) not in session.calls
+
+
+def test_takeover_eof_exits_nonzero_without_saving(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    session = _FakeTakeoverSession()
+    _patch_takeover(monkeypatch, session)
+
+    result = runner.invoke(
+        app, ["takeover", "https://example.com", "--save-state", str(tmp_path / "s.json")], ""
+    )
+
+    assert result.exit_code != 0
+    assert session.calls == []
+
+
+def test_takeover_fetch_error_on_enter_exits_1_with_message(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    class _Failing:
+        def __enter__(self) -> None:
+            raise FetchError("headed launch needs a display")
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+    monkeypatch.setattr("polyfetch_scrape.cli.render_session", lambda url, **kw: _Failing())
+
+    result = runner.invoke(
+        app, ["takeover", "https://example.com", "--save-state", str(tmp_path / "s.json")], "\n"
+    )
+
+    assert result.exit_code == 1
+    assert "display" in result.output
+
+
+def test_takeover_closed_browser_on_save_exits_1(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    session = _FakeTakeoverSession(save_error=pw_sync.Error("Target closed"))
+    _patch_takeover(monkeypatch, session)
+
+    result = runner.invoke(
+        app, ["takeover", "https://example.com", "--save-state", str(tmp_path / "s.json")], "\n"
+    )
+
+    assert result.exit_code == 1
+    assert "saved storage state" not in result.output
