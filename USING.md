@@ -250,7 +250,7 @@ xvfb-run -a uv run --project <polyfetch> polyfetch fetch <url> --tier patchright
 - Use the title your target's challenge actually shows in `--wait-for-function`.
 - Expect it to be flaky: one reported run from a data-centre host passed in about 2 of 4 attempts (2026-12-08, not re-checked here). Retry with a backoff rather than in a tight loop.
 - Use `--output` rather than `--show-body > FILE`: `xvfb-run` merges stderr into stdout, so an error would land in the file. `--output` writes only the page and no file on failure ([#313](https://github.com/qte77/polyfetch-scrape/issues/313)).
-- A host without a GPU still shows automation tells that a headed launch doesn't hide; [#179](https://github.com/qte77/polyfetch-scrape/issues/179) tracks a report of them.
+- A host without a GPU still shows automation tells that a headed launch doesn't hide; `RenderSession.fingerprint_report()` ([#179](https://github.com/qte77/polyfetch-scrape/issues/179)) reports which ones your session shows. It is diagnostic only and does no spoofing; see [`docs/api-reference.md`](docs/api-reference.md).
 
 **Reuse a session.** Pass the check once in a headed `render_session(..., headless=False)`, save it with `RenderSession.save_storage_state(path)`, then pass that file to later runs with `--storage-state FILE` (the authenticated-sessions recipe in [`docs/scripting.md`](docs/scripting.md) shows both halves). Reuse it from the same host and with the same `--device`/`--user-agent`. Whether a clearance survives a change of IP or user agent depends on the vendor and isn't checked here.
 
