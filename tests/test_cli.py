@@ -1,4 +1,5 @@
 import base64
+import dataclasses
 import json
 import time
 from pathlib import Path
@@ -1478,3 +1479,198 @@ def test_fetch_json_missing_browser_emits_error_schema(monkeypatch: pytest.Monke
     payload = json.loads(result.stdout)
     assert payload["error_type"] == "FetchError"
     assert "polyfetch doctor --fix" in payload["message"]
+
+
+# --- --archive-fallback (#332) -------------------------------------------------------
+
+
+_CAPTURE_URL = "https://web.archive.org/web/20261209174611/https://x.test/post"
+
+
+def _archived() -> tuple[Response, Any]:
+    from polyfetch_scrape.utils.archive import ArchiveCapture
+
+    resp = Response(
+        url="https://web.archive.org/web/20261209174611id_/https://x.test/post",
+        status=200,
+        headers={},
+        body=b"<html>old</html>",
+        content_type="text/html",
+        backend="curl_cffi",
+    )
+    return resp, ArchiveCapture(url=_CAPTURE_URL, archived_at="2026-12-09T17:46:11+00:00")
+
+
+def _blocked(*_a: object, **_kw: object) -> Response:
+    raise FetchError("403 on every tier", status=403)
+
+
+def test_archive_fallback_serves_the_capture_when_every_tier_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def _fetch_archived(url: str, **kw: Any) -> tuple[Response, Any]:
+        calls.append((url, kw))
+        return _archived()
+
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch", _blocked)
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch_archived", _fetch_archived)
+
+    result = runner.invoke(
+        app, ["fetch", "https://x.test/post", "--archive-fallback", "--json", "--timeout", "9"]
+    )
+
+    assert result.exit_code == 0
+    payload = json.loads(result.stdout)
+    assert payload["url"] == "https://x.test/post"
+    assert payload["status"] == 200
+    assert payload["archive_url"] == _CAPTURE_URL
+    assert payload["archived_at"] == "2026-12-09T17:46:11+00:00"
+    assert calls == [("https://x.test/post", {"timeout": 9.0, "stream_to": None})]
+
+
+def test_archive_fallback_text_mode_notes_the_capture(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch", _blocked)
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch_archived", lambda *a, **kw: _archived())
+
+    result = runner.invoke(app, ["fetch", "https://x.test/post", "--archive-fallback"])
+
+    assert result.exit_code == 0
+    assert "Wayback capture of 2026-12-09T17:46:11+00:00" in result.stderr
+
+
+def test_without_the_flag_a_failure_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    archive = MagicMock()
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch", _blocked)
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch_archived", archive)
+
+    result = runner.invoke(app, ["fetch", "https://x.test/post", "--json"])
+
+    assert result.exit_code == 1
+    payload = json.loads(result.stdout)
+    assert payload["error_type"] == "FetchError"
+    assert "archive_error" not in payload
+    archive.assert_not_called()
+
+
+@pytest.mark.parametrize("error", [GoneError, AuthRequired, LegalBlock])
+def test_terminal_errors_never_fall_back(
+    monkeypatch: pytest.MonkeyPatch, error: type[FetchError]
+) -> None:
+    def _terminal(*_a: object, **_kw: object) -> Response:
+        raise error("terminal", status=410)
+
+    archive = MagicMock()
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch", _terminal)
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch_archived", archive)
+
+    result = runner.invoke(app, ["fetch", "https://x.test/post", "--archive-fallback", "--json"])
+
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["error_type"] == error.__name__
+    archive.assert_not_called()
+
+
+def test_archive_failure_keeps_both_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    from polyfetch_scrape.utils.archive import ArchiveUnavailable
+
+    def _no_capture(*_a: object, **_kw: object) -> tuple[Response, Any]:
+        raise ArchiveUnavailable("no capture of https://x.test/post")
+
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch", _blocked)
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch_archived", _no_capture)
+
+    result = runner.invoke(app, ["fetch", "https://x.test/post", "--archive-fallback", "--json"])
+
+    assert result.exit_code == 1
+    payload = json.loads(result.stdout)
+    assert payload["error_type"] == "FetchError"
+    assert payload["status"] == 403
+    assert payload["archive_error"] == "no capture of https://x.test/post"
+
+
+def test_archive_failure_text_mode_prints_both_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    from polyfetch_scrape.utils.archive import ArchiveUnavailable
+
+    def _no_capture(*_a: object, **_kw: object) -> tuple[Response, Any]:
+        raise ArchiveUnavailable("no capture")
+
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch", _blocked)
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch_archived", _no_capture)
+
+    result = runner.invoke(app, ["fetch", "https://x.test/post", "--archive-fallback"])
+
+    assert result.exit_code == 1
+    assert "FetchError: 403 on every tier" in result.stderr
+    assert "archive fallback: no capture" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("url", "extra", "reason"),
+    [
+        ("https://x.test/doc?token=abc", [], "query"),
+        ("http://127.0.0.1/", [], "internal"),
+        ("https://x.test/post", ["--storage-state", "state.json"], "session"),
+        ("https://x.test/post", ["--method", "POST"], "GET"),
+        ("https://x.test/post", ["--data", "a=1"], "body"),
+    ],
+)
+def test_a_refused_archive_fallback_is_a_usage_error_before_any_fetch(
+    monkeypatch: pytest.MonkeyPatch, url: str, extra: list[str], reason: str
+) -> None:
+    fetch_mock = MagicMock()
+    archive = MagicMock()
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch", fetch_mock)
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch_archived", archive)
+
+    result = runner.invoke(app, ["fetch", url, "--archive-fallback", *extra])
+
+    assert result.exit_code == 2
+    assert reason in result.output  # one word: the usage box wraps longer phrases
+    fetch_mock.assert_not_called()
+    archive.assert_not_called()
+
+
+def test_archive_fallback_show_body_still_notes_the_capture_on_stderr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch", _blocked)
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch_archived", lambda *a, **kw: _archived())
+
+    result = runner.invoke(
+        app, ["fetch", "https://x.test/post", "--archive-fallback", "--json", "--show-body"]
+    )
+
+    assert result.exit_code == 0
+    assert result.stdout == "<html>old</html>"
+    assert "Wayback capture of 2026-12-09T17:46:11+00:00" in result.stderr
+
+
+def test_archive_fallback_saves_the_capture_to_output(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    out = tmp_path / "page.html"
+    seen: dict[str, Any] = {}
+
+    def _fetch_archived(url: str, **kw: Any) -> tuple[Response, Any]:
+        seen.update(kw)
+        resp, capture = _archived()
+        kw["stream_to"].write_bytes(resp.body)
+        saved = dataclasses.replace(
+            resp, body=b"", saved_to=kw["stream_to"], saved_size=16, saved_sha256="ab"
+        )
+        return saved, capture
+
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch", _blocked)
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch_archived", _fetch_archived)
+
+    result = runner.invoke(
+        app, ["fetch", "https://x.test/post", "--archive-fallback", "--json", "-o", str(out)]
+    )
+
+    assert result.exit_code == 0
+    assert seen["stream_to"] == out
+    payload = json.loads(result.stdout)
+    assert payload["saved_to"] == str(out)
+    assert payload["archived_at"] == "2026-12-09T17:46:11+00:00"
