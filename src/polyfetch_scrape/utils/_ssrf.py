@@ -68,7 +68,9 @@ Two limits are deliberate, not oversights:
   :func:`resolve_pinned` for each request URL and aborts internal, unresolvable
   or hostless ones (it fails closed, unlike the rest of this module). It does not
   pin: Chromium resolves again after the guard did (rebinding), a redirect hop
-  after the first URL is never routed, and WebSocket/WebRTC are not covered. A
+  after the first URL is never routed (a public host answering 30x to an internal
+  address gets past), and WebSocket/WebRTC, shared workers and some driver-continued
+  requests are not covered. A
   pinning CONNECT proxy is the only full fix.
 
 Out of scope: **DNS rebinding** for any caller still using the bare
