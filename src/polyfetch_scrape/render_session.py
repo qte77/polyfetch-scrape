@@ -46,12 +46,74 @@ from polyfetch_scrape.render_options import (
 
 
 class RenderSession:
-    """A live managed ``Page`` with act→assert→act methods; use via :func:`render_session`.
+    """A managed Patchright session for an interactive multi-step flow (``render_session(url)``).
 
-    Console + network-failure capture is always on (``console_errors`` /
-    ``network_failures``); ``shot(name)`` collects named PNG bytes into ``screenshots``.
-    On an exception inside the ``with`` block a ``"exception"`` screenshot is captured
-    before teardown.
+    A live ``Page`` with act→assert→act methods. Console + network-failure capture is
+    always on (``console_errors`` / ``network_failures``); ``shot(name)`` collects named PNG
+    bytes into ``screenshots``. On an exception inside the ``with`` block a ``"exception"``
+    screenshot is captured before teardown.
+
+    ``device``/``viewport``/``color_scheme``/``user_agent``/``locale`` set emulation at
+    ``new_context()`` time (mirrors ``RenderOptions``). ``viewport`` is a plain
+    ``(width, height)`` pixel tuple, e.g. ``(1280, 720)`` — not a ``RenderOptions``/dict.
+    ``record_video_dir`` (+ optional ``record_video_size``, also a ``(width, height)`` tuple)
+    records a VP8 ``.webm``; the finished path lands on ``RenderSession.video_path`` once the
+    ``with`` block exits (Patchright finalizes the file on context close, not before).
+
+    ``record_har_path`` (+ optional ``record_har_mode``, ``record_har_content``) records a
+    HAR 1.2 file of every request the session makes, at that exact path; it lands on
+    ``RenderSession.har_path`` once the ``with`` block exits (same context-close timing as the
+    video). Defaults to ``"minimal"`` mode and ``"omit"`` content (no response bodies).
+    **Security:** a HAR records every request/response header, including ``Cookie`` and
+    ``Authorization`` — treat it as a credentials-bearing artifact once an authenticated
+    session is in play.
+
+    ``timeout`` (seconds) is applied both to the ``RenderSession`` convenience methods
+    (``click``, ``fill``, ``wait_for_selector``, ...) and, via ``page.set_default_timeout`` /
+    ``set_default_navigation_timeout``, to raw calls on ``s.page`` — so a direct
+    ``s.page.locator(...).click()`` honors the same budget instead of Playwright's own
+    30000ms default.
+
+    ``headless`` (default ``True``) launches Chromium headless; ``headless=False`` launches
+    headed, which clears some anti-bot challenges a headless launch never does (#190) — on a
+    display-less host (e.g. CI) run it under ``xvfb-run -a`` to stay unattended.
+
+    ``storage_state`` / ``cookies`` resume a session **authenticated from the first
+    navigation** — capture one out of band with ``RenderSession.save_storage_state(path)``,
+    then reuse it non-interactively instead of logging in again every run. Sessions are
+    per-origin: a cookie or storage state captured for one origin does not authenticate a
+    different subdomain. ``extra_http_headers`` sends headers (e.g. a bearer token) with
+    every request on this context; it is sent to **every** origin the page contacts, so an
+    ``Authorization`` bearer here can leak to third-party CDNs/analytics the page loads.
+    **Security:** a storage-state file holds live session credentials — handle it like the
+    HAR/video outputs above, never commit or share one uninspected.
+
+    ``capture_network=True`` additionally records a bounded per-request log onto
+    ``s.network_log`` — url/method/resource_type/status/failure reason/timing, with SSE
+    (``EventSource``) message frames nested under their request's ``sse_messages`` (the gap
+    ``network_failures`` doesn't cover; that one stays failures-only). A redirect chain
+    records one entry per hop, each naming the next hop via ``redirected_to``; a request
+    still open at teardown gets ``error: "unfinished at close"``. Via a *separate* CDP
+    session sending only ``Network.enable`` — guarded by a unit test pinning the exact
+    ``cdp.send`` calls, never any domain Patchright's own stealth model avoids. Bounded at
+    1000 request entries (each hop counts on its own) and 1000 SSE messages (cumulative) per
+    session; ``s.network_log_truncated`` flips to ``True`` once either cap is hit. Never
+    records request/response bodies or header values. Off by default (zero overhead).
+
+    ``read_only=True`` surveys an untrusted page without changing anything (#311): a
+    non-GET request is aborted, so is a top-level navigation outside the start URL's scope
+    (scheme, host, port and path prefix), and service workers are blocked. ``submit()`` of
+    a POST form then does nothing on the server. Scope and gaps: ``RenderOptions.read_only``.
+
+    Use as a context manager::
+
+        with render_session(url) as s:
+            s.click_text("Live")
+            s.wait_for_selector("input:not([disabled])")
+            s.fill("input", "hello"); s.submit()
+            s.shot("after")
+        # auto: console/network capture on s.console_errors / s.network_failures,
+        #       screenshot-on-exception, teardown, s.video_path / s.har_path if recording.
     """
 
     def __init__(
@@ -235,110 +297,6 @@ class RenderSession:
                     getattr(obj, method)()
 
 
-def render_session(
-    url: str,
-    *,
-    wait_until: WaitUntil = "domcontentloaded",
-    timeout: float = 30.0,
-    device: str | None = None,
-    viewport: tuple[int, int] | None = None,
-    color_scheme: ColorScheme | None = None,
-    user_agent: str | None = None,
-    locale: str | None = None,
-    record_video_dir: str | Path | None = None,
-    record_video_size: tuple[int, int] | None = None,
-    record_har_path: str | Path | None = None,
-    record_har_mode: HarMode = "minimal",
-    record_har_content: HarContent = "omit",
-    headless: bool = True,
-    storage_state: str | Path | Mapping[str, Any] | None = None,
-    cookies: tuple[Mapping[str, Any], ...] = (),
-    extra_http_headers: Mapping[str, str] | None = None,
-    capture_network: bool = False,
-    read_only: bool = False,
-) -> RenderSession:
-    """Open a managed Patchright session for an interactive multi-step flow.
-
-    ``device``/``viewport``/``color_scheme``/``user_agent``/``locale`` set emulation at
-    ``new_context()`` time (mirrors ``RenderOptions``). ``viewport`` is a plain
-    ``(width, height)`` pixel tuple, e.g. ``(1280, 720)`` — not a ``RenderOptions``/dict.
-    ``record_video_dir`` (+ optional ``record_video_size``, also a ``(width, height)`` tuple)
-    records a VP8 ``.webm``; the finished path lands on ``RenderSession.video_path`` once the
-    ``with`` block exits (Patchright finalizes the file on context close, not before).
-
-    ``record_har_path`` (+ optional ``record_har_mode``, ``record_har_content``) records a
-    HAR 1.2 file of every request the session makes, at that exact path; it lands on
-    ``RenderSession.har_path`` once the ``with`` block exits (same context-close timing as the
-    video). Defaults to ``"minimal"`` mode and ``"omit"`` content (no response bodies).
-    **Security:** a HAR records every request/response header, including ``Cookie`` and
-    ``Authorization`` — treat it as a credentials-bearing artifact once an authenticated
-    session is in play.
-
-    ``timeout`` (seconds) is applied both to the ``RenderSession`` convenience methods
-    (``click``, ``fill``, ``wait_for_selector``, ...) and, via ``page.set_default_timeout`` /
-    ``set_default_navigation_timeout``, to raw calls on ``s.page`` — so a direct
-    ``s.page.locator(...).click()`` honors the same budget instead of Playwright's own
-    30000ms default.
-
-    ``headless`` (default ``True``) launches Chromium headless; ``headless=False`` launches
-    headed, which clears some anti-bot challenges a headless launch never does (#190) — on a
-    display-less host (e.g. CI) run it under ``xvfb-run -a`` to stay unattended.
-
-    ``storage_state`` / ``cookies`` resume a session **authenticated from the first
-    navigation** — capture one out of band with ``RenderSession.save_storage_state(path)``,
-    then reuse it non-interactively instead of logging in again every run. Sessions are
-    per-origin: a cookie or storage state captured for one origin does not authenticate a
-    different subdomain. ``extra_http_headers`` sends headers (e.g. a bearer token) with
-    every request on this context; it is sent to **every** origin the page contacts, so an
-    ``Authorization`` bearer here can leak to third-party CDNs/analytics the page loads.
-    **Security:** a storage-state file holds live session credentials — handle it like the
-    HAR/video outputs above, never commit or share one uninspected.
-
-    ``capture_network=True`` additionally records a bounded per-request log onto
-    ``s.network_log`` — url/method/resource_type/status/failure reason/timing, with SSE
-    (``EventSource``) message frames nested under their request's ``sse_messages`` (the gap
-    ``network_failures`` doesn't cover; that one stays failures-only). A redirect chain
-    records one entry per hop, each naming the next hop via ``redirected_to``; a request
-    still open at teardown gets ``error: "unfinished at close"``. Via a *separate* CDP
-    session sending only ``Network.enable`` — guarded by a unit test pinning the exact
-    ``cdp.send`` calls, never any domain Patchright's own stealth model avoids. Bounded at
-    1000 request entries (each hop counts on its own) and 1000 SSE messages (cumulative) per
-    session; ``s.network_log_truncated`` flips to ``True`` once either cap is hit. Never
-    records request/response bodies or header values. Off by default (zero overhead).
-
-    ``read_only=True`` surveys an untrusted page without changing anything (#311): a
-    non-GET request is aborted, so is a top-level navigation outside the start URL's scope
-    (scheme, host, port and path prefix), and service workers are blocked. ``submit()`` of
-    a POST form then does nothing on the server. Scope and gaps: ``RenderOptions.read_only``.
-
-    Use as a context manager::
-
-        with render_session(url) as s:
-            s.click_text("Live")
-            s.wait_for_selector("input:not([disabled])")
-            s.fill("input", "hello"); s.submit()
-            s.shot("after")
-        # auto: console/network capture on s.console_errors / s.network_failures,
-        #       screenshot-on-exception, teardown, s.video_path / s.har_path if recording.
-    """
-    return RenderSession(
-        url,
-        wait_until=wait_until,
-        timeout=timeout,
-        device=device,
-        viewport=viewport,
-        color_scheme=color_scheme,
-        user_agent=user_agent,
-        locale=locale,
-        record_video_dir=record_video_dir,
-        record_video_size=record_video_size,
-        record_har_path=record_har_path,
-        record_har_mode=record_har_mode,
-        record_har_content=record_har_content,
-        headless=headless,
-        storage_state=storage_state,
-        cookies=cookies,
-        extra_http_headers=extra_http_headers,
-        capture_network=capture_network,
-        read_only=read_only,
-    )
+# The public entry point: ``render_session(url, ...)`` is the class itself, so the keyword
+# list lives once, on ``RenderSession.__init__``.
+render_session = RenderSession
