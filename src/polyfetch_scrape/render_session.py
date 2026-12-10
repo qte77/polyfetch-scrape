@@ -27,6 +27,7 @@ from polyfetch_scrape._backends.patchright_backend import (
     apply_cookies,
     attach_capture,
     attach_network_capture,
+    attach_read_only_guard,
     capture_screenshot,
     context_kwargs,
     finalize_network_capture,
@@ -74,6 +75,7 @@ class RenderSession:
         cookies: tuple[Mapping[str, Any], ...] = (),
         extra_http_headers: Mapping[str, str] | None = None,
         capture_network: bool = False,
+        read_only: bool = False,
     ) -> None:
         self._url = url
         self._wait_until = wait_until
@@ -96,6 +98,7 @@ class RenderSession:
             cookies=cookies,
             extra_http_headers=extra_http_headers,
             capture_network=capture_network,
+            read_only=read_only,
         )
         self._pw: Any = None
         self._browser: Any = None
@@ -127,6 +130,7 @@ class RenderSession:
     def _open(self) -> None:
         self._browser = launch_chromium(self._pw, self._opts)
         self._context = self._browser.new_context(**context_kwargs(self._pw, self._opts))
+        attach_read_only_guard(self._context, self._url, self._opts)
         apply_cookies(self._context, self._opts)
         if self._opts.extra_http_headers:
             self._context.set_extra_http_headers(dict(self._opts.extra_http_headers))
@@ -251,6 +255,7 @@ def render_session(
     cookies: tuple[Mapping[str, Any], ...] = (),
     extra_http_headers: Mapping[str, str] | None = None,
     capture_network: bool = False,
+    read_only: bool = False,
 ) -> RenderSession:
     """Open a managed Patchright session for an interactive multi-step flow.
 
@@ -301,6 +306,11 @@ def render_session(
     session; ``s.network_log_truncated`` flips to ``True`` once either cap is hit. Never
     records request/response bodies or header values. Off by default (zero overhead).
 
+    ``read_only=True`` surveys an untrusted page without changing anything (#311): a
+    non-GET request is aborted, so is a top-level navigation outside the start URL's scope
+    (scheme, host, port and path prefix), and service workers are blocked. ``submit()`` of
+    a POST form then does nothing on the server. Scope and gaps: ``RenderOptions.read_only``.
+
     Use as a context manager::
 
         with render_session(url) as s:
@@ -330,4 +340,5 @@ def render_session(
         cookies=cookies,
         extra_http_headers=extra_http_headers,
         capture_network=capture_network,
+        read_only=read_only,
     )

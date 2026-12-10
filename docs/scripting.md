@@ -408,6 +408,29 @@ On an exception inside the `with` block, `render_session` captures an `"exceptio
 screenshot into `s.screenshots` before teardown — useful for post-mortem debugging a
 failed walk without adding your own try/except.
 
+## Read-only survey of an untrusted page
+
+To survey a page's design (hover controls, scroll, open menus and tabs) without
+submitting a form, following a link off the page or firing a write, pass
+`read_only=True` (#311). Non-GET requests and top-level navigation outside the start
+URL's scope (another scheme, host or port, or a path outside the start path's prefix)
+are aborted; everything the page needs to render still loads:
+
+```python
+with render_session(url, read_only=True, viewport=(390, 844)) as s:
+    s.page.hover("nav a")
+    s.shot("nav-hover")
+    s.page.mouse.wheel(0, 300)
+    s.shot("scrolled")
+    s.click_text("Menu")  # an in-page toggle: fine
+    s.shot("menu-open")
+```
+
+A guard, not a sandbox: the page's scripts still run, a redirect the browser follows
+after an allowed request isn't re-checked, and WebSocket traffic isn't routed. Scope:
+[`docs/api-reference.md`](api-reference.md) (`read_only`). Typing is your choice: the
+guard stops a POST submit, not what a GET form carries in its query string.
+
 ## Framework-controlled inputs — type, don't fill
 
 `s.fill()` (and the `fill` action verb) sets the DOM value directly. On a **controlled
