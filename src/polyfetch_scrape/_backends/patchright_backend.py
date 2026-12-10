@@ -1,5 +1,6 @@
 import contextlib
 import json
+import posixpath
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
@@ -7,7 +8,7 @@ from difflib import get_close_matches
 from functools import partial
 from pathlib import Path
 from typing import Any, cast
-from urllib.parse import SplitResult, urlsplit
+from urllib.parse import unquote, urlsplit
 
 from patchright.sync_api import Error as PwError
 from patchright.sync_api import TimeoutError as PwTimeoutError
@@ -280,16 +281,22 @@ def attach_read_only_guard(context: Any, url: str, opts: RenderOptions) -> None:
     """With ``opts.read_only``, route every request of ``context`` through the guard (#311).
 
     Call before the first ``new_page()``: a context route also covers popups. Aborts any
-    non-GET request, and a top-level navigation off the start page (another host, or a path
-    outside ``url``'s). Everything else, including off-site GETs for subresources and
-    iframes, continues.
+    non-GET request, and a top-level navigation outside the start URL's scope (another
+    scheme, host or port, or a path outside ``url``'s path prefix). Both URLs are normalised
+    first (host case, default port, userinfo, percent-encoding, dot segments). Everything
+    else, including off-site GETs for subresources and iframes, continues. A verdict that
+    raises fails closed (abort), so a malformed URL never stalls the request.
     """
     if not opts.read_only:
         return
-    start = urlsplit(url)
+    start = _scope(url)
 
     def handle(route: Any, request: Any) -> None:
-        if _read_only_blocks(request, start):
+        try:
+            blocked = _read_only_blocks(request, start)
+        except (ValueError, PwError):
+            blocked = True
+        if blocked:
             route.abort()
         else:
             route.continue_()
@@ -297,15 +304,29 @@ def attach_read_only_guard(context: Any, url: str, opts: RenderOptions) -> None:
     context.route("**/*", handle)
 
 
-def _read_only_blocks(request: Any, start: SplitResult) -> bool:
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _scope(url: str) -> tuple[tuple[str, str, int | None], str]:
+    """``((scheme, host, port), path)`` of ``url``, normalised the way a browser sends it."""
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    host = parts.hostname or ""  # lowercased, userinfo dropped
+    with contextlib.suppress(UnicodeError):
+        host = host.encode("idna").decode("ascii")  # the browser sends IDN hosts as punycode
+    path = posixpath.normpath(unquote(parts.path) or "/")
+    return (scheme, host, parts.port or _DEFAULT_PORTS.get(scheme)), path
+
+
+def _read_only_blocks(request: Any, start: tuple[tuple[str, str, int | None], str]) -> bool:
     if request.method != "GET":
         return True  # no form posts, beacons or other writes
     if not request.is_navigation_request() or not _is_top_level(request):
         return False
-    target = urlsplit(str(request.url))
-    base = start.path.rstrip("/")
-    in_scope = target.path.rstrip("/") == base or target.path.startswith(base + "/")
-    return target.netloc != start.netloc or not in_scope
+    origin, path = _scope(str(request.url))
+    base = start[1].rstrip("/")
+    in_scope = path.rstrip("/") == base or path.startswith(base + "/")
+    return origin != start[0] or not in_scope
 
 
 def _is_top_level(request: Any) -> bool:

@@ -2490,9 +2490,9 @@ def _fake_routed_request(
     return req
 
 
-def _guard_verdict(req: MagicMock) -> str:
+def _guard_verdict(req: MagicMock, start: str = _START) -> str:
     context = MagicMock(spec=pw_sync.BrowserContext)
-    patchright_backend.attach_read_only_guard(context, _START, RenderOptions(read_only=True))
+    patchright_backend.attach_read_only_guard(context, start, RenderOptions(read_only=True))
     pattern, handler = context.route.call_args.args
     assert pattern == "**/*"
     route = MagicMock(spec=pw_sync.Route)
@@ -2541,6 +2541,37 @@ def _guard_verdict(req: MagicMock) -> str:
 )
 def test_read_only_guard_verdicts(req: MagicMock, verdict: str) -> None:
     assert _guard_verdict(req) == verdict
+
+
+@pytest.mark.parametrize(
+    ("start", "target", "verdict"),
+    [
+        ("https://Example.com/posts/a", "https://example.com/posts/a", "continue"),
+        ("https://example.com:443/posts/a", "https://example.com/posts/a", "continue"),
+        ("https://user@example.com/posts/a", "https://example.com/posts/a", "continue"),
+        ("https://example.com/a b", "https://example.com/a%20b", "continue"),
+        ("https://example.com/x/../posts/a", "https://example.com/posts/a", "continue"),
+        ("https://example.com", "https://example.com/anything", "continue"),
+        ("https://example.com/posts/a", "http://example.com/posts/a", "abort"),
+        ("https://example.com/posts/a", "https://example.com:8443/posts/a", "abort"),
+        ("https://example.com/posts/a", "https://example.com/posts/a/../../login", "abort"),
+        ("https://example.com/posts/a", "https://example.com:bad/posts/a", "abort"),
+    ],
+    ids=[
+        "uppercase-start-host",
+        "explicit-default-port",
+        "userinfo-in-start",
+        "unencoded-start-path",
+        "dot-segments-in-start",
+        "no-start-path-scopes-the-host",
+        "scheme-change",
+        "other-port",
+        "dot-segments-escaping-the-start-path",
+        "malformed-target-fails-closed",
+    ],
+)
+def test_read_only_guard_compares_normalised_urls(start: str, target: str, verdict: str) -> None:
+    assert _guard_verdict(_fake_routed_request(target, navigation=True), start) == verdict
 
 
 def test_read_only_guard_not_attached_by_default() -> None:
