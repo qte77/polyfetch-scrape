@@ -63,6 +63,13 @@ Two limits are deliberate, not oversights:
   both tiers it drives, not just httpx. Patchright has no equivalent per-hop
   pin (closest primitive, ``--host-resolver-rules``, is launch-time-static) so
   it stays post-hoc — see ``contrib/easter_hunt/orchestrator.py``'s docstring.
+  The opt-in ``RenderOptions(block_internal=True)`` route guard (#240 part b) adds
+  a *preventive but unpinned* check on the browser tier: it calls
+  :func:`resolve_pinned` for each request URL and aborts internal, unresolvable
+  or hostless ones (it fails closed, unlike the rest of this module). It does not
+  pin: Chromium resolves again after the guard did (rebinding), a redirect hop
+  after the first URL is never routed, and WebSocket/WebRTC are not covered. A
+  pinning CONNECT proxy is the only full fix.
 
 Out of scope: **DNS rebinding** for any caller still using the bare
 `check_ssrf`/`check_redirect` pair (the resolver's answer can change between

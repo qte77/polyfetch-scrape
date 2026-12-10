@@ -85,6 +85,7 @@ RenderOptions(
     extra_http_headers=None,
     capture_network=False,
     read_only=False,
+    block_internal=False,
 )
 # patchright tier only; screenshot="viewport"|"full_page"|"<css-selector>" → Response.screenshot (PNG bytes)
 # actions=(RenderAction(...), ...) run in order BEFORE waits/capture (drive → settle → capture)
@@ -191,6 +192,16 @@ RenderOptions(
 #     subresources and iframes continue; service workers are blocked so the route sees every
 #     http(s) request. NOT covered: a redirect the browser follows after an allowed request,
 #     and WebSocket traffic. A guard, not a sandbox: page scripts still run.
+# block_internal=True — abort every http(s) request of the context whose host is internal
+#     (#240 part b): loopback, link-local, cloud metadata (169.254.169.254, 100.100.100.200),
+#     private/non-global ranges, IPv4-mapped IPv6. Each request URL goes through the shared
+#     SSRF guard (`_ssrf.resolve_pinned`); an internal answer among several, an unresolvable
+#     or hostless URL, or a guard error aborts too (fail closed). Public hosts and
+#     data:/blob:/about: pass. Service workers are blocked. Composes with read_only. A no-op
+#     on the httpx/curl_cffi tiers. NOT covered: DNS rebinding (the guard resolves, then
+#     Chromium resolves again), redirect hops after the first URL (a route handler sees only
+#     that URL), WebSocket and WebRTC traffic; a request the guard misses is still sent.
+#     A pinning CONNECT proxy is the only full fix. A guard, not a sandbox.
 
 RenderAction(verb, selector=None, text=None, value=None, ms=None)
 # verb: "click"(selector) | "click_text"(text) | "fill"(selector,value)
@@ -215,7 +226,7 @@ with render_session(url, *, wait_until="domcontentloaded", timeout=30.0,
                      record_har_path=None, record_har_mode="minimal",
                      record_har_content="omit", headless=True, storage_state=None,
                      cookies=(), extra_http_headers=None, capture_network=False,
-                     read_only=False) as s:
+                     read_only=False, block_internal=False) as s:
     s.click(sel); s.click_text(text); s.fill(sel, value); s.submit()   # drive
     s.wait_for_selector(sel); s.wait_for_function(js); s.wait_ms(ms)   # settle
     s.shot(name)     # viewport PNG bytes → s.screenshots[name] (also returned)
@@ -232,7 +243,7 @@ with render_session(url, *, wait_until="domcontentloaded", timeout=30.0,
 #   can't be read, or isn't valid JSON — checked before the browser even launches.
 ```
 
-`device`/`viewport`/`color_scheme`/`user_agent`/`locale`/`record_video_dir`/`record_video_size`/`record_har_path`/`record_har_mode`/`record_har_content`/`headless`/`storage_state`/`cookies`/`extra_http_headers`/`capture_network`/`read_only` mirror the same-named `RenderOptions` fields above — set at launch/`new_context()` time, same emulation/video/HAR/launch/session/capture semantics. `browser_args` isn't a session keyword yet: a session launches Chromium without extra flags. `viewport` and `record_video_size` are plain `(width, height)` pixel tuples (e.g. `(1280, 720)`), **not** a `RenderOptions`/dict — passing an `options=` kwarg raises `TypeError`. `submit()` presses Enter on the focused element. **Caveat:** `s.console_errors` / `s.network_failures` / `s.network_log` reflect only *this* process's network — same runner-network caveat as `Response` below. **Security:** a HAR records every request/response header, including `Cookie` and `Authorization` — treat `s.har_path`'s file as a credentials-bearing artifact once an authenticated session is in play. A `storage_state` file (passed in, or written by `save_storage_state`) holds the same kind of live session credentials — handle it identically. `s.network_log` never records bodies or header values, so there is nothing to redact there.
+`device`/`viewport`/`color_scheme`/`user_agent`/`locale`/`record_video_dir`/`record_video_size`/`record_har_path`/`record_har_mode`/`record_har_content`/`headless`/`storage_state`/`cookies`/`extra_http_headers`/`capture_network`/`read_only`/`block_internal` mirror the same-named `RenderOptions` fields above — set at launch/`new_context()` time, same emulation/video/HAR/launch/session/capture semantics. `browser_args` isn't a session keyword yet: a session launches Chromium without extra flags. `viewport` and `record_video_size` are plain `(width, height)` pixel tuples (e.g. `(1280, 720)`), **not** a `RenderOptions`/dict — passing an `options=` kwarg raises `TypeError`. `submit()` presses Enter on the focused element. **Caveat:** `s.console_errors` / `s.network_failures` / `s.network_log` reflect only *this* process's network — same runner-network caveat as `Response` below. **Security:** a HAR records every request/response header, including `Cookie` and `Authorization` — treat `s.har_path`'s file as a credentials-bearing artifact once an authenticated session is in play. A `storage_state` file (passed in, or written by `save_storage_state`) holds the same kind of live session credentials — handle it identically. `s.network_log` never records bodies or header values, so there is nothing to redact there.
 
 `save_storage_state(path)` persists the session's current cookies + localStorage to `path`, creating the parent directory first (Patchright does **not** create it for a storage-state path the way it does for `screenshot`/`pdf`/`video`). Must be called **inside** the `with` block: the context — and its storage — is gone once it exits, and a call after exit raises `FetchError` instead of a raw driver error against the already-closed context (#200; mirrors the #199 video-path-after-close ordering bug, in reverse).
 
