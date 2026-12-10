@@ -1,7 +1,7 @@
 import re
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, PropertyMock
 
 import pytest
 from patchright import sync_api as pw_sync
@@ -2465,3 +2465,113 @@ def test_patchright_backend_relaunch_keeps_browser_args(
     assert page._test_chromium.launch.call_count == 2
     for call in page._test_chromium.launch.call_args_list:
         assert call.kwargs == {"headless": True, "args": ["--lang=de"]}
+
+
+# --------------------------------------------------------------------------- #
+# read_only guard (#311): no writes, no top-level navigation off the start page
+# --------------------------------------------------------------------------- #
+
+_START = "https://example.com/posts/a"
+
+
+def _fake_routed_request(
+    url: str, *, method: str = "GET", navigation: bool = False, frame: str = "main"
+) -> MagicMock:
+    """A routed request. ``frame``: "main" (top level), "child" (an iframe) or "none"
+    (a navigation issued before its frame exists, e.g. a popup's first request)."""
+    req = MagicMock(spec=pw_sync.Request)
+    req.url = url
+    req.method = method
+    req.is_navigation_request.return_value = navigation
+    if frame == "none":
+        type(req).frame = PropertyMock(side_effect=pw_sync.Error("frame not available"))
+    else:
+        req.frame.parent_frame = None if frame == "main" else MagicMock(spec=pw_sync.Frame)
+    return req
+
+
+def _guard_verdict(req: MagicMock) -> str:
+    context = MagicMock(spec=pw_sync.BrowserContext)
+    patchright_backend.attach_read_only_guard(context, _START, RenderOptions(read_only=True))
+    pattern, handler = context.route.call_args.args
+    assert pattern == "**/*"
+    route = MagicMock(spec=pw_sync.Route)
+    handler(route, req)
+    assert route.abort.call_count + route.continue_.call_count == 1
+    return "abort" if route.abort.called else "continue"
+
+
+@pytest.mark.parametrize(
+    ("req", "verdict"),
+    [
+        (_fake_routed_request(_START, navigation=True), "continue"),
+        (_fake_routed_request("https://example.com/posts/a?tab=2", navigation=True), "continue"),
+        (_fake_routed_request("https://example.com/posts/a/photos", navigation=True), "continue"),
+        (_fake_routed_request("https://cdn.example.net/app.js"), "continue"),
+        (
+            _fake_routed_request("https://video.example.org/embed", navigation=True, frame="child"),
+            "continue",
+        ),
+        (_fake_routed_request("https://example.com/api/like", method="POST"), "abort"),
+        (
+            _fake_routed_request("https://example.com/posts/a", method="PUT", navigation=True),
+            "abort",
+        ),
+        (_fake_routed_request("https://other.example.org/", navigation=True), "abort"),
+        (_fake_routed_request("https://example.com/login", navigation=True), "abort"),
+        (_fake_routed_request("https://example.com/posts/ab", navigation=True), "abort"),
+        (
+            _fake_routed_request("https://other.example.org/", navigation=True, frame="none"),
+            "abort",
+        ),
+    ],
+    ids=[
+        "start-page",
+        "same-page-query",
+        "below-start-path",
+        "offsite-subresource-get",
+        "offsite-iframe-navigation",
+        "post-subresource",
+        "put-navigation",
+        "offsite-top-level",
+        "same-host-outside-start-path",
+        "sibling-path-sharing-a-prefix",
+        "popup-first-navigation-offsite",
+    ],
+)
+def test_read_only_guard_verdicts(req: MagicMock, verdict: str) -> None:
+    assert _guard_verdict(req) == verdict
+
+
+def test_read_only_guard_not_attached_by_default() -> None:
+    context = MagicMock(spec=pw_sync.BrowserContext)
+
+    patchright_backend.attach_read_only_guard(context, _START, RenderOptions())
+
+    context.route.assert_not_called()
+
+
+def test_read_only_blocks_service_workers_so_the_route_sees_every_request() -> None:
+    pw = MagicMock()
+    pw.devices = {}
+
+    kwargs = patchright_backend.context_kwargs(pw, RenderOptions(read_only=True))
+
+    assert kwargs == {"service_workers": "block"}
+
+
+def test_fetch_attempt_routes_before_the_page_opens(monkeypatch: pytest.MonkeyPatch) -> None:
+    page, _response = _make_pw_chain(monkeypatch)
+    context = page._test_browser.new_context.return_value
+
+    patchright_backend.attempt(
+        method="GET",
+        url=_START,
+        headers=None,
+        timeout=5.0,
+        policy=RetryPolicy(max_attempts=1),
+        render=RenderOptions(read_only=True),
+    )
+
+    names = [c[0] for c in context.mock_calls]
+    assert names.index("route") < names.index("new_page")

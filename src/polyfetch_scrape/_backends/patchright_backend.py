@@ -7,6 +7,7 @@ from difflib import get_close_matches
 from functools import partial
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import SplitResult, urlsplit
 
 from patchright.sync_api import Error as PwError
 from patchright.sync_api import TimeoutError as PwTimeoutError
@@ -269,7 +270,49 @@ def context_kwargs(pw: Any, opts: RenderOptions) -> dict[str, Any]:
         kwargs["record_har_content"] = opts.record_har_content
     if opts.storage_state is not None:
         kwargs["storage_state"] = opts.storage_state
+    if opts.read_only:
+        # Routes don't see requests a service worker intercepts, so block service workers.
+        kwargs["service_workers"] = "block"
     return kwargs
+
+
+def attach_read_only_guard(context: Any, url: str, opts: RenderOptions) -> None:
+    """With ``opts.read_only``, route every request of ``context`` through the guard (#311).
+
+    Call before the first ``new_page()``: a context route also covers popups. Aborts any
+    non-GET request, and a top-level navigation off the start page (another host, or a path
+    outside ``url``'s). Everything else, including off-site GETs for subresources and
+    iframes, continues.
+    """
+    if not opts.read_only:
+        return
+    start = urlsplit(url)
+
+    def handle(route: Any, request: Any) -> None:
+        if _read_only_blocks(request, start):
+            route.abort()
+        else:
+            route.continue_()
+
+    context.route("**/*", handle)
+
+
+def _read_only_blocks(request: Any, start: SplitResult) -> bool:
+    if request.method != "GET":
+        return True  # no form posts, beacons or other writes
+    if not request.is_navigation_request() or not _is_top_level(request):
+        return False
+    target = urlsplit(str(request.url))
+    base = start.path.rstrip("/")
+    in_scope = target.path.rstrip("/") == base or target.path.startswith(base + "/")
+    return target.netloc != start.netloc or not in_scope
+
+
+def _is_top_level(request: Any) -> bool:
+    try:
+        return request.frame.parent_frame is None
+    except PwError:
+        return True  # navigation issued before its frame exists: a popup's first request
 
 
 def validate_storage_state(storage_state: str | Path | Mapping[str, Any] | None) -> None:
@@ -349,6 +392,7 @@ def _attempt_once(
     policy: RetryPolicy,
 ) -> _Attempt:
     context = browser.new_context(**context_kwargs)
+    attach_read_only_guard(context, url, opts)
     apply_cookies(context, opts)
     merged_headers = _merge_extra_headers(opts.extra_http_headers, headers)
     if merged_headers:
