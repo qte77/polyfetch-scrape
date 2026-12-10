@@ -714,6 +714,7 @@ def test_headed_render_session_without_display_raises_display_error(
 ) -> None:
     """#59: no display -> a FetchError naming the display, not the doctor hint."""
     monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     with pytest.raises(FetchError, match="display") as excinfo:
         render_session("about:blank", headless=False).__enter__()
     assert "doctor" not in str(excinfo.value)

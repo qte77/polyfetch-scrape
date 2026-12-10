@@ -1818,3 +1818,18 @@ def test_takeover_closed_browser_on_save_exits_1(
 
     assert result.exit_code == 1
     assert "saved storage state" not in result.output
+
+
+def test_takeover_unwritable_state_path_exits_1_without_traceback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    session = _FakeTakeoverSession(save_error=PermissionError("denied"))
+    _patch_takeover(monkeypatch, session)
+
+    result = runner.invoke(
+        app, ["takeover", "https://example.com", "--save-state", str(tmp_path / "s.json")], "\n"
+    )
+
+    assert result.exit_code == 1
+    assert "denied" in result.output
+    assert "saved storage state" not in result.output

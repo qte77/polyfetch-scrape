@@ -935,7 +935,12 @@ def takeover(
         ),
     ] = None,
     timeout: Annotated[
-        float, typer.Option("--timeout", help="Seconds to allow for each wait.")
+        float,
+        typer.Option(
+            "--timeout",
+            help="Seconds for navigation and for --wait-for-function; the Enter prompt never "
+            "times out.",
+        ),
     ] = 300.0,
 ) -> None:
     """Open a headed window, let a person pass a bot check, then save the session (#59).
@@ -949,7 +954,7 @@ def takeover(
             session.save_storage_state(save_state)
     except FetchError as exc:
         _exit_fetch_error(url, exc, json_output=False)
-    except PwError as exc:
+    except (PwError, OSError) as exc:
         first_line = (str(exc).strip().splitlines() or [repr(exc)])[0]
         typer.echo(f"takeover failed, nothing saved: {first_line}", err=True)
         raise typer.Exit(1) from exc
