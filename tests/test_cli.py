@@ -1,4 +1,5 @@
 import base64
+import dataclasses
 import json
 import time
 from pathlib import Path
@@ -1629,3 +1630,47 @@ def test_a_refused_archive_fallback_is_a_usage_error_before_any_fetch(
     assert reason in result.output  # one word: the usage box wraps longer phrases
     fetch_mock.assert_not_called()
     archive.assert_not_called()
+
+
+def test_archive_fallback_show_body_still_notes_the_capture_on_stderr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch", _blocked)
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch_archived", lambda *a, **kw: _archived())
+
+    result = runner.invoke(
+        app, ["fetch", "https://x.test/post", "--archive-fallback", "--json", "--show-body"]
+    )
+
+    assert result.exit_code == 0
+    assert result.stdout == "<html>old</html>"
+    assert "Wayback capture of 2026-12-09T17:46:11+00:00" in result.stderr
+
+
+def test_archive_fallback_saves_the_capture_to_output(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    out = tmp_path / "page.html"
+    seen: dict[str, Any] = {}
+
+    def _fetch_archived(url: str, **kw: Any) -> tuple[Response, Any]:
+        seen.update(kw)
+        resp, capture = _archived()
+        kw["stream_to"].write_bytes(resp.body)
+        saved = dataclasses.replace(
+            resp, body=b"", saved_to=kw["stream_to"], saved_size=16, saved_sha256="ab"
+        )
+        return saved, capture
+
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch", _blocked)
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch_archived", _fetch_archived)
+
+    result = runner.invoke(
+        app, ["fetch", "https://x.test/post", "--archive-fallback", "--json", "-o", str(out)]
+    )
+
+    assert result.exit_code == 0
+    assert seen["stream_to"] == out
+    payload = json.loads(result.stdout)
+    assert payload["saved_to"] == str(out)
+    assert payload["archived_at"] == "2026-12-09T17:46:11+00:00"

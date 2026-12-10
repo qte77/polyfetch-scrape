@@ -25,7 +25,14 @@ _CDX_HEADER = ["timestamp", "original"]
 
 @pytest.mark.parametrize(
     "url",
-    ["https://example.com/post", "http://example.com/", "https://example.com"],
+    [
+        "https://example.com/post",
+        "http://example.com/",
+        "https://example.com",
+        "HTTPS://Example.COM/post",
+        "https://example.com./post",
+        "http://93.184.216.34/",
+    ],
 )
 def test_public_urls_are_allowed(url: str) -> None:
     assert archive_refusal(url, private_request=False) is None
@@ -47,6 +54,14 @@ def test_public_urls_are_allowed(url: str) -> None:
         ("http://[::1]/", False, "internal address"),
         ("http://10.0.0.5/", False, "internal address"),
         ("http://[::1/", False, "malformed"),
+        ("https://example.com/doc?", False, "query string or fragment"),
+        ("https://example.com/doc#", False, "query string or fragment"),
+        ("http://intranet/", False, "local"),
+        ("http://localhost./", False, "local"),
+        ("http://db.internal/", False, "local"),
+        ("http://printer.local/", False, "local"),
+        ("http://nas.home.arpa/", False, "local"),
+        ("http://%31%32%37.0.0.1/", False, "local"),
     ],
 )
 def test_private_or_unsafe_urls_are_refused(url: str, private_request: bool, reason: str) -> None:
@@ -160,12 +175,23 @@ def test_no_usable_capture_raises(monkeypatch: pytest.MonkeyPatch, body: bytes) 
         fetch_archived(_PAGE)
 
 
-@pytest.mark.parametrize("row", [["2026", _PAGE], ["abcdefghijklmn", _PAGE], [_TS]])
+@pytest.mark.parametrize(
+    "row",
+    [
+        ["2026", _PAGE],
+        ["abcdefghijklmn", _PAGE],
+        [_TS],
+        ["20261399250000", _PAGE],
+        [_TS, "ftp://example.com/post"],
+    ],
+)
 def test_a_malformed_index_row_raises(monkeypatch: pytest.MonkeyPatch, row: list[str]) -> None:
-    monkeypatch.setattr(_FETCH, _FakeFetch(rows=[_CDX_HEADER, row]))
+    fake = _FakeFetch(rows=[_CDX_HEADER, row])
+    monkeypatch.setattr(_FETCH, fake)
 
     with pytest.raises(ArchiveUnavailable, match="no capture"):
         fetch_archived(_PAGE)
+    assert len(fake.calls) == 1  # the index lookup only: no capture read
 
 
 def test_an_index_failure_is_an_archive_error(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -563,10 +563,8 @@ def _archived_or_exit(
         resp, capture = fetch_archived(url, timeout=timeout, stream_to=output)
     except FetchError as archive_exc:
         _exit_fetch_error(url, exc, json_output=json_output, archive_error=archive_exc)
-    if not json_output:
-        typer.echo(
-            f"served from the Wayback capture of {capture.archived_at}: {capture.url}", err=True
-        )
+    # Always, on stderr: with --show-body the body on stdout carries no other provenance.
+    typer.echo(f"served from the Wayback capture of {capture.archived_at}: {capture.url}", err=True)
     return resp, {"url": url, "archived_at": capture.archived_at, "archive_url": capture.url}
 
 
