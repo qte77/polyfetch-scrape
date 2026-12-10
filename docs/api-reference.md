@@ -342,8 +342,10 @@ CLI: `polyfetch discover <url> [--json]` (the `--json` payload is `asdict(Discov
 ```python
 json_ld_blocks(html: str) -> list[Json]
       # The parsed <script type="application/ld+json"> blocks of a page, in page order (#314).
-      # Best effort and bounded: a malformed block or one over 256 KB is skipped; at most 32 returned.
-      # Pure: no fetch. Use it on a Response you already have: json_ld_blocks(resp.body.decode()).
+      # Best effort and bounded: a malformed, too deeply nested or over-256-KB block is skipped;
+      # at most 32 returned. discover()'s json_ld_types come from the same bounded parse.
+      # Pure: no fetch. On a Response you already have:
+      #   json_ld_blocks(resp.body.decode("utf-8", errors="replace"))
 ```
 
 CLI: `polyfetch fetch <url> --json --jsonld` adds the result as the `jsonld` key (see [USING.md](../USING.md) "Output schema").

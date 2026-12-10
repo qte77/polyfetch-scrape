@@ -165,7 +165,7 @@ with render_session(url) as s:
 - `jsonld` (fetch `--json --jsonld` only) = the page's parsed `<script type="application/ld+json">`
   blocks, in page order; `[]` when there are none. Malformed blocks and blocks over 256 KB are
   skipped, and at most 32 are returned. `--jsonld` needs `--json`, and is a usage error (exit `2`)
-  with `--show-body` or `--output`. From Python: `json_ld_blocks(resp.body.decode())` from
+  with `--show-body` or `--output`. From Python: `json_ld_blocks(resp.body.decode("utf-8", errors="replace"))` from
   `polyfetch_scrape.utils.discovery` ([`docs/api-reference.md`](docs/api-reference.md)).
 - Need the page content, not metadata? use `--show-body`.
 
