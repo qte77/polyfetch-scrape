@@ -317,24 +317,25 @@ def attach_internal_guard(context: Any, opts: RenderOptions) -> None:
     schemes (``data:``, ``blob:``, ``about:``) call ``route.fallback()``, so this
     guard chains with ``read_only``'s whatever the registration order.
 
-    Not closed: DNS rebinding (this check resolves, then Chromium resolves again),
-    redirect hops after the first URL (routes see only that one), WebSocket and
-    WebRTC traffic. Details: ``RenderOptions.block_internal``.
+    The verdict is cached per (host, effective port) for the context's lifetime. Not
+    closed: DNS rebinding (this check resolves, then Chromium resolves again), redirect
+    hops after the first URL (a public host answering 30x to an internal address gets
+    past), WebSocket and WebRTC traffic, shared workers, and requests the driver
+    continues without routing. Details: ``RenderOptions.block_internal``.
     """
     if not opts.block_internal:
         return
 
-    def handle(route: Any, request: Any) -> None:
-        # Lazy: _ssrf imports client, which imports _backends (see curl_backend.py).
-        from polyfetch_scrape.utils._ssrf import resolve_pinned
+    # Verdict per (host, effective port) for this context's lifetime, allow and deny alike.
+    # resolve_pinned blocks on DNS with no timeout and this handler runs inline on the
+    # dispatcher, so N subresources would otherwise resolve one after another. Weakens
+    # nothing: rebinding is open on this tier regardless (Chromium resolves on its own).
+    verdicts: dict[tuple[str | None, int], bool] = {}
 
+    def handle(route: Any, request: Any) -> None:
         try:
-            url = str(request.url)
-            # None = hostless or unresolvable: no verified address, so fail closed.
-            blocked = urlsplit(url).scheme in ("http", "https") and (
-                resolve_pinned(url, seed_is_internal=False) is None
-            )
-        except Exception:  # fail closed on any verdict error
+            blocked = _internal_blocks(str(request.url), verdicts)
+        except Exception:  # fail closed on any verdict error (incl. a failed import)
             blocked = True
         if blocked:
             route.abort()
@@ -345,6 +346,25 @@ def attach_internal_guard(context: Any, opts: RenderOptions) -> None:
 
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _internal_blocks(url: str, verdicts: dict[tuple[str | None, int], bool]) -> bool:
+    """Whether ``attach_internal_guard`` aborts ``url``; memoised in ``verdicts``."""
+    # Lazy: _ssrf imports client, which imports _backends (see curl_backend.py). Called
+    # inside the handler's try, so a failed import aborts instead of stalling the request.
+    from polyfetch_scrape.utils._ssrf import resolve_pinned
+
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https"):
+        return False
+    key = (parts.hostname, parts.port or _DEFAULT_PORTS[parts.scheme])
+    if key not in verdicts:
+        try:
+            # None = hostless or unresolvable: no verified address, so fail closed.
+            verdicts[key] = resolve_pinned(url, seed_is_internal=False) is None
+        except ValueError:  # an internal address: a deny verdict, cached too
+            verdicts[key] = True
+    return verdicts[key]
 
 
 def _scope(url: str) -> tuple[tuple[str, str, int | None], str]:

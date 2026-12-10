@@ -2715,17 +2715,50 @@ def test_internal_guard_aborts_every_request_kind(req: MagicMock) -> None:
     assert _route_verdict(_internal_handler(), req) == "abort"
 
 
-def test_internal_guard_re_resolves_each_request(monkeypatch: pytest.MonkeyPatch) -> None:
-    answers = iter([["93.184.216.34"], ["10.0.0.5"]])
-    monkeypatch.setattr(_RESOLVER, lambda _h: next(answers))
+def test_internal_guard_resolves_once_per_host_and_port_per_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Rebinding is open on the browser tier anyway (Chromium resolves on its own), so the
+    # cache weakens nothing; it keeps N subresources from N blocking resolutions.
+    answers = iter([["93.184.216.34"], ["10.0.0.5"], ["10.0.0.5"]])
+    calls: list[str] = []
+
+    def resolver(host: str) -> list[str]:
+        calls.append(host)
+        return next(answers)
+
+    monkeypatch.setattr(_RESOLVER, resolver)
     handler = _internal_handler()
-    req = _fake_routed_request("http://rebind.test/")
 
-    assert _route_verdict(handler, req) == "fallback"
-    assert _route_verdict(handler, req) == "abort"
+    assert _route_verdict(handler, _fake_routed_request("http://Rebind.test/a")) == "fallback"
+    assert _route_verdict(handler, _fake_routed_request("http://rebind.test:80/b")) == "fallback"
+    assert calls == ["rebind.test"]
+    # another port is another key; a deny verdict is cached too
+    assert _route_verdict(handler, _fake_routed_request("http://rebind.test:8080/")) == "abort"
+    assert _route_verdict(handler, _fake_routed_request("http://rebind.test:8080/x")) == "abort"
+    assert calls == ["rebind.test", "rebind.test"]
+    # a fresh context starts with an empty cache
+    assert _route_verdict(_internal_handler(), _fake_routed_request("http://rebind.test/")) == (
+        "abort"
+    )
+    assert len(calls) == 3
 
 
-def test_both_guards_chain_and_either_abort_wins() -> None:
+def test_internal_guard_fails_closed_when_the_guard_import_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    monkeypatch.setitem(sys.modules, "polyfetch_scrape.utils._ssrf", None)
+
+    assert _route_verdict(_internal_handler(), _fake_routed_request("http://x.test/")) == "abort"
+
+
+def test_both_guards_fall_back_so_the_chain_continues_and_either_abort_wins() -> None:
+    # Calls each handler on its own: this pins the per-handler contract (fallback, never
+    # continue_), not the live chain. The chain order rests on Patchright's route()
+    # inserting at index 0 (_impl/_browser_context.py:396) and on fallback() reporting
+    # not-handled (_impl/_network.py:512), so the next handler runs.
     context = MagicMock(spec=pw_sync.BrowserContext)
     opts = RenderOptions(read_only=True, block_internal=True)
     patchright_backend.attach_read_only_guard(context, _START, opts)
