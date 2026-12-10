@@ -389,6 +389,34 @@ is_allowed(url: str, user_agent: str = "*") -> bool
       # escalation-only — see architecture.md's utils/_ssrf.py row).
 ```
 
+## Wayback archive fallback (`utils.archive`, opt-in)
+
+Semi-public helper (import by module path — `from polyfetch_scrape.utils.archive import fetch_archived`; not re-exported from the package root). **Opt-in and outward-facing** (#332): `fetch()` never calls it, and it sends the URL to the Internet Archive. It reads existing captures only; for now it does not ask the archive to make a new one (`/save/`).
+
+```python
+archive_refusal(url: str, *, private_request: bool) -> str | None
+      # Why url must not go to a public archive, or None when it may. Refuses: private_request
+      # (the caller's request carried a session, cookies or an auth header); a username or
+      # password in the URL; any query string or fragment (either may carry a token); a
+      # non-http(s) scheme; no host; a malformed URL; a host that is or resolves to an
+      # internal address (the shared SSRF guard). An opaque share-by-link path is not
+      # detectable: passing only public URLs stays the caller's job.
+
+fetch_archived(url: str, *, private_request: bool = False, timeout: float = 30.0,
+               stream_to: Path | None = None) -> tuple[Response, ArchiveCapture]
+      # archive_refusal first (raises before any request), then one CDX index lookup for the
+      # newest 200 capture, then one read of its original bytes (/web/<timestamp>id_/<url>).
+      # Both go through fetch(..., max_tier="curl_cffi"); stream_to applies to the read only.
+      # Raises ArchiveUnavailable on a refusal, no capture, a failed lookup or read, or a
+      # non-2xx read (redirects are not followed).
+
+ArchiveCapture(url: str, archived_at: str)  # frozen; the dated capture URL, and when the
+      # archive captured the page (ISO 8601, UTC). Date what you read to archived_at.
+ArchiveUnavailable(FetchError)
+```
+
+CLI: `polyfetch fetch <url> --archive-fallback` calls it when every tier fails, except on `401`/`407`/`404`/`410`/`451` (see [USING.md](../USING.md) "When nothing works" for the refusals, the `archived_at`/`archive_url` keys and `archive_error`).
+
 ## CLI-only commands
 
 `polyfetch doctor [--fix] [--headed]` — checks whether the browser-tier (patchright) Chromium binary is installed; exits non-zero when it's missing. `--fix` installs it. `--headed` probes a headed launch instead of headless — useful to verify a display (e.g. `xvfb-run -a`) actually works, not just that the binary is installed (#190). No Python equivalent — CLI-only. Handy when borrowing this repo's venv via `uv run --project` (see [USING.md](../USING.md)), where the Chromium cache can get wiped between runs. If the browsers path (`PLAYWRIGHT_BROWSERS_PATH`, else the per-OS cache directory) or a parent of it is a symlink whose target is missing, `doctor` names it, and `--fix` creates the target directory before installing, so patchright's installer doesn't fail with ENOENT (#315). **On musl (Alpine)** — patchright publishes no `musllinux` wheel, so the browser tier cannot run there at all; `doctor` detects this and exits non-zero with a message naming the workaround (`--max-tier curl_cffi` / `max_tier="curl_cffi"`) before probing or trying to install anything (#197). The httpx and curl_cffi tiers are unaffected.

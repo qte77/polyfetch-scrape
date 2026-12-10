@@ -105,7 +105,7 @@ with render_session(url) as s:
 | `polyfetch devices` | list the device presets usable with `fetch --device`, one per line |
 | `polyfetch --help` / `polyfetch --version` | discover the surface / print version |
 
-`fetch` flags: `--tier httpx|curl_cffi|patchright` (pin one backend, skip fallback), `--min-tier`/`--max-tier httpx|curl_cffi|patchright` (bound the fallback range; `--max-tier curl_cffi` never launches a browser), `--max-attempts N`, `--timeout S`, `--browser chrome|firefox`, `--method`, `--etag STR` / `--if-modified-since STR` (conditional GET → `If-None-Match` / `If-Modified-Since`; `304` on a match), `--json`, `--jsonld` (with `--json`: add the page's parsed JSON-LD blocks, see the schema below), `--show-body`, `--output FILE` / `-o FILE`.
+`fetch` flags: `--tier httpx|curl_cffi|patchright` (pin one backend, skip fallback), `--min-tier`/`--max-tier httpx|curl_cffi|patchright` (bound the fallback range; `--max-tier curl_cffi` never launches a browser), `--max-attempts N`, `--timeout S`, `--browser chrome|firefox`, `--method`, `--etag STR` / `--if-modified-since STR` (conditional GET → `If-None-Match` / `If-Modified-Since`; `304` on a match), `--json`, `--jsonld` (with `--json`: add the page's parsed JSON-LD blocks, see the schema below), `--show-body`, `--output FILE` / `-o FILE`, `--archive-fallback` (when every tier fails, read the newest existing Wayback Machine capture instead; see "When nothing works" below).
 
 `fetch` **request body flags:** `--json-body VALUE` (parsed with `json.loads`, sent as `fetch()`'s `json=`) or `--data VALUE` (sent raw as `fetch()`'s `content=`) — mutually exclusive (`exit 2` if both are given). `VALUE` is a literal string, `@path` to read a file, or `@-` to read stdin — handy for a large payload. Invalid JSON in `--json-body` exits `2` with a parse-error message. Both flags are httpx/curl_cffi-tier only: the patchright tier is GET-only and raises a clear `FetchError` if either is combined with `--tier patchright` (or an auto-escalation would reach it).
 
@@ -167,6 +167,10 @@ with render_session(url) as s:
   skipped, and at most 32 are returned. `--jsonld` needs `--json`, and is a usage error (exit `2`)
   with `--show-body` or `--output`. From Python: `json_ld_blocks(resp.body.decode("utf-8", errors="replace"))` from
   `polyfetch_scrape.utils.discovery` ([`docs/api-reference.md`](docs/api-reference.md)).
+- `archived_at`, `archive_url` (fetch `--archive-fallback` only) = present **only** when every tier
+  failed and the result came from a Wayback Machine capture: `archived_at` is when the archive
+  captured the page (ISO 8601, UTC), `archive_url` is the dated capture URL. `url` stays the URL you
+  asked for; `status`, `backend` and `bytes` describe the capture read. Absent otherwise.
 - Need the page content, not metadata? use `--show-body`.
 
 > **UA substitution — a `200` is not proof a site is open to every client.** The httpx tier
@@ -202,6 +206,7 @@ with render_session(url) as s:
 ```
 
 - Without `--json`, `fetch` prints `<ErrorType>: <message>` to **stderr**.
+- `archive_error` (fetch `--archive-fallback --json` only) = why the archive fallback failed too (no capture, lookup or read failed); `error_type` and `status` stay the tiers' error. Without `--json`, a second stderr line `archive fallback: <message>`. Exit `1`. A URL the fallback refuses (see "When nothing works"), or the flag with a non-`GET` method or a request body, is a usage error (exit `2`) before anything is fetched.
 - Terminal statuses — no retry, no escalation. Exception names (all subclass `FetchError`): `AuthRequired` (401/407), `GoneError` (404/410), `LegalBlock` (451).
 - **Only a 2xx/3xx final status is a success.** Any other status that isn't retried (`429` and `500`/`502`/`503`/`504` under the default retry policy) or escalated (`403`) — e.g. `400`, `405`, or a non-standard code like LinkedIn's `999` login wall — raises a plain `FetchError` on the first attempt, with `status` and the bounded `headers` / `body_excerpt` diagnostics, instead of returning the page served in place of the content ([#254](https://github.com/qte77/polyfetch-scrape/issues/254)).
 - **A `GET` + 2xx (not `204`) + empty body + HTML-or-missing `Content-Type` is a suspected soft block**, not a success: some anti-bot layers return an empty `200` instead of an explicit `403`. It escalates like a `403` does; the last tier raises `FingerprintBlock` instead of returning the empty `Response` — including when that tier was pinned with `--tier` (the same as a `403` on a pinned tier today). `HEAD`, `304`, `204`, and a non-HTML content type (`application/json`, `text/plain`, …) are never affected — see [#237](https://github.com/qte77/polyfetch-scrape/issues/237).
@@ -249,7 +254,14 @@ xvfb-run -a uv run --project <polyfetch> polyfetch fetch <url> --tier patchright
 
 **Reuse a session.** Pass the check once in a headed `render_session(..., headless=False)`, save it with `RenderSession.save_storage_state(path)`, then pass that file to later runs with `--storage-state FILE` (the authenticated-sessions recipe in [`docs/scripting.md`](docs/scripting.md) shows both halves). Reuse it from the same host and with the same `--device`/`--user-agent`. Whether a clearance survives a change of IP or user agent depends on the vendor and isn't checked here.
 
-**When nothing works.** The remaining routes are an equivalent official source (an API, a feed, a data dump), a proxy ([#228](https://github.com/qte77/polyfetch-scrape/issues/228), proposal), a person-assisted takeover in a headed browser ([#59](https://github.com/qte77/polyfetch-scrape/issues/59)) or an archived capture. An opt-in archive fallback is planned in [#332](https://github.com/qte77/polyfetch-scrape/issues/332). Until then, if you read a Wayback Machine capture yourself, these traps were observed on 2026-12-09 ([#329](https://github.com/qte77/polyfetch-scrape/issues/329)):
+**When nothing works.** The remaining routes are an equivalent official source (an API, a feed, a data dump), a proxy ([#228](https://github.com/qte77/polyfetch-scrape/issues/228), proposal), a person-assisted takeover in a headed browser ([#59](https://github.com/qte77/polyfetch-scrape/issues/59)) or an archived capture. **`fetch --archive-fallback`** ([#332](https://github.com/qte77/polyfetch-scrape/issues/332)) takes the last route for you: when every tier fails, it looks up the newest `200` capture in the Wayback Machine's CDX index and reads its original bytes (the `id_` form), both capped at the curl_cffi tier. It is opt-in and outward-facing:
+
+- **It sends the URL to the Internet Archive.** It is for public pages only, so it refuses (exit `2`, nothing fetched) a URL with a query string or fragment (either may carry a token), a username or password, a non-http(s) scheme, or a host that is or resolves to an internal address, and any run with `--storage-state`. An unguessable share-by-link path can't be detected: don't pass one.
+- It does not fall back on `401`/`407`, `404`/`410` or `451`: the archive must not stand in for a private, removed or legally blocked page.
+- It only reads existing captures. For now it does not ask the archive to make one (`/save/`), which publishes the URL and is rate-capped.
+- In text mode a stderr line names the capture; with `--json` see `archived_at` / `archive_url` in the schema above. From Python: `fetch_archived` in `polyfetch_scrape.utils.archive` ([`docs/api-reference.md`](docs/api-reference.md)).
+
+If you read a Wayback Machine capture yourself, these traps were observed on 2026-12-09 ([#329](https://github.com/qte77/polyfetch-scrape/issues/329)):
 
 - An undated snapshot URL (`/web/2026/<url>`) answers with a `302`. The default first tier (httpx) doesn't follow redirects, so a default fetch returns the `302`, with the target in `redirect_to`, rather than the page.
 - The availability API's `closest` capture isn't always the newest; the CDX API (`/cdx/search/cdx?url=<url>&output=json&limit=-1`) lists the newest last.
