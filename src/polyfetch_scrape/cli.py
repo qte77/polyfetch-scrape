@@ -12,12 +12,14 @@ from pathlib import Path
 from typing import Annotated, Any, NoReturn, cast
 
 import typer
+from patchright.sync_api import Error as PwError
 
 from polyfetch_scrape._backends.patchright_backend import available_devices
 from polyfetch_scrape._platform import MUSL_UNSUPPORTED_MSG, is_musl
 from polyfetch_scrape.client import Browser, Tier, fetch
 from polyfetch_scrape.errors import AuthRequired, FetchError, GoneError, LegalBlock
 from polyfetch_scrape.render_options import ColorScheme, RenderOptions
+from polyfetch_scrape.render_session import RenderSession, render_session
 from polyfetch_scrape.response import Response
 from polyfetch_scrape.retry import RetryPolicy
 from polyfetch_scrape.throttle import Throttle
@@ -898,6 +900,65 @@ def doctor(
         typer.echo("chromium: install failed", err=True)
         raise typer.Exit(1)
     typer.echo("chromium: ok (installed)")
+
+
+def _wait_for_person(session: RenderSession, wait_for_function: str | None) -> None:
+    """Block until the person has passed the check: a JS predicate, or Enter (#59)."""
+    if wait_for_function is not None:
+        session.wait_for_function(wait_for_function)
+        return
+    typer.prompt(
+        f"Pass the check in the browser window (DISPLAY={os.environ.get('DISPLAY', '')!r}), "
+        "then press Enter",
+        default="",
+        show_default=False,
+    )
+
+
+@app.command()
+def takeover(
+    url: Annotated[str, typer.Argument(help="Page to open in a headed browser window.")],
+    save_state: Annotated[
+        Path,
+        typer.Option(
+            "--save-state",
+            help="Where to write the storage state (cookies + localStorage) once you are "
+            "through. It is a credential: keep it private. Reuse it with `fetch --storage-state`.",
+        ),
+    ],
+    wait_for_function: Annotated[
+        str | None,
+        typer.Option(
+            "--wait-for-function",
+            help="JS expression that turns truthy once the check is passed; waits for it "
+            "instead of prompting for Enter.",
+        ),
+    ] = None,
+    timeout: Annotated[
+        float,
+        typer.Option(
+            "--timeout",
+            help="Seconds for navigation and for --wait-for-function; the Enter prompt never "
+            "times out.",
+        ),
+    ] = 300.0,
+) -> None:
+    """Open a headed window, let a person pass a bot check, then save the session (#59).
+
+    Needs a display the person can see (a desktop, X forwarding, or Xvfb with VNC); under a
+    bare ``xvfb-run`` nobody can see the window. Nothing is saved on failure.
+    """
+    try:
+        with render_session(url, headless=False, timeout=timeout) as session:
+            _wait_for_person(session, wait_for_function)
+            session.save_storage_state(save_state)
+    except FetchError as exc:
+        _exit_fetch_error(url, exc, json_output=False)
+    except (PwError, OSError) as exc:
+        first_line = (str(exc).strip().splitlines() or [repr(exc)])[0]
+        typer.echo(f"takeover failed, nothing saved: {first_line}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"saved storage state to {save_state}")
 
 
 # --------------------------------------------------------------------------- #

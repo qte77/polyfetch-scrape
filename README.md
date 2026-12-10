@@ -80,6 +80,7 @@ polyfetch fetch https://example.com --max-tier curl_cffi   # cap escalation — 
 polyfetch bulk urls.txt --workers 4 --delay 0.5            # ≥0.5 s between same-host requests
 polyfetch discover https://example.com --json              # sitemaps / feeds / llms.txt / JSON-LD
 polyfetch doctor --fix                                     # verify (and install) the browser-tier Chromium
+polyfetch takeover URL --save-state session.json           # a person passes a bot check headed; reuse via --storage-state
 ```
 
 Every command and flag (request bodies, device emulation, video/HAR, `--headed`, …) and the `--json` schema: [`USING.md` → Commands](USING.md#commands).
