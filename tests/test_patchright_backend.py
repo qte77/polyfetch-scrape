@@ -2417,6 +2417,32 @@ def test_patchright_backend_launch_failure_raises_fetch_error_pointing_to_doctor
     page.goto.assert_not_called()
 
 
+def test_patchright_backend_headed_launch_without_display_raises_display_fetch_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#59: a headed launch with no display says so instead of pointing at doctor."""
+    page, _ = _make_pw_chain(monkeypatch)
+    err = pw_sync.Error(
+        "BrowserType.launch: Target page, context or browser has been closed\n"
+        "[pid=1][err] ERROR:ui/ozone/platform/x11/ozone_platform_x11.cc:257] Missing X server"
+    )
+    page._test_chromium.launch.side_effect = err
+
+    with pytest.raises(FetchError) as excinfo:
+        patchright_backend.attempt(
+            method="GET",
+            url="https://example.com",
+            headers=None,
+            timeout=5.0,
+            policy=RetryPolicy(max_attempts=1),
+        )
+
+    message = str(excinfo.value)
+    assert excinfo.value.__cause__ is err
+    assert "display" in message
+    assert "doctor" not in message
+
+
 # --------------------------------------------------------------------------- #
 # Chromium launch args pass-through (#333)
 # --------------------------------------------------------------------------- #

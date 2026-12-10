@@ -346,6 +346,24 @@ def test_missing_browser_raises_fetch_error_with_doctor_hint(
     pw.stop.assert_called_once()
 
 
+def test_headed_launch_without_display_raises_display_fetch_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#59: the driver's no-XServer box must not surface as a doctor hint."""
+    _page, _context, _browser, pw = _make_session_chain(monkeypatch)
+    pw.chromium.launch.side_effect = pw_sync.Error(
+        "BrowserType.launch: Target page, context or browser has been closed\n"
+        "Browser logs:\n║ Looks like you launched a headed browser without having a XServer running."
+    )
+
+    with pytest.raises(FetchError, match=r"display") as excinfo:
+        render_session("https://example.com", headless=False).__enter__()
+
+    assert "doctor" not in str(excinfo.value)
+    assert "xvfb-run" in str(excinfo.value)
+    pw.stop.assert_called_once()
+
+
 def test_setup_failure_after_launch_closes_browser_and_driver(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
