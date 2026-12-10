@@ -1,6 +1,7 @@
 .PHONY: setup setup_uv setup_dev setup_browsers doctor lint_src lint_tests type_check complexity \
         audit test test_e2e test_coverage validate ci quick_validate probe probe_bulk hunt \
-        discover demo_tiers render screencast changelog_new changelog_preview changelog_release help
+        discover demo_tiers render screencast changelog_new changelog_preview changelog_release \
+        docker_build docker_smoke help
 .DEFAULT_GOAL := help
 
 
@@ -149,6 +150,27 @@ render:  ## Render a dynamic page + screenshot, with device/color-scheme emulati
 screencast:  ## Record the README navigation screencast GIF (render_session walkthrough). Usage: make screencast [OUT=path]
 	uv run --with pillow python examples/navigate_screencast.py \
 		$(if $(call _cli,OUT),--out "$(OUT)")
+
+
+# MARK: CONTAINER
+
+DOCKER_IMAGE ?= polyfetch-scrape:smoke
+
+docker_build:  ## Build the polyfetch container image (needs docker). Usage: make docker_build [DOCKER_IMAGE=name:tag]
+	docker build --target polyfetch -t "$(DOCKER_IMAGE)" .
+
+docker_smoke: docker_build  ## Smoke-test the image: doctor, headed doctor under xvfb, non-root, one fixture fetch per tier (needs docker)
+	docker run --rm "$(DOCKER_IMAGE)" doctor
+	docker run --rm --entrypoint xvfb-run "$(DOCKER_IMAGE)" -a polyfetch doctor --headed
+	test "$$(docker run --rm --entrypoint id "$(DOCKER_IMAGE)" -u)" != 0
+	docker run --rm --entrypoint sh "$(DOCKER_IMAGE)" -c ' \
+		set -eu; mkdir fixture; echo "<h1>polyfetch-smoke</h1>" > fixture/index.html; \
+		python -m http.server --bind 127.0.0.1 --directory fixture 8765 >/dev/null 2>&1 & \
+		sleep 2; \
+		for tier in httpx curl_cffi patchright; do \
+			polyfetch fetch http://127.0.0.1:8765/ --tier $$tier --json | grep -q polyfetch-smoke; \
+			echo "tier $$tier ok"; \
+		done'
 
 
 # MARK: HELP
