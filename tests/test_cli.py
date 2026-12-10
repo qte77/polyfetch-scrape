@@ -282,7 +282,8 @@ def test_fetch_jsonld_needs_json_and_an_in_memory_body(extra: list[str]) -> None
     result = runner.invoke(app, ["fetch", "https://x.test/post", "--jsonld", *extra])
 
     assert result.exit_code == 2
-    assert "--jsonld" in result.output
+    # Rich styles the dashes of an option name apart from the name in CI: match the name.
+    assert "jsonld" in result.output
 
 
 def test_fetch_headless_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
