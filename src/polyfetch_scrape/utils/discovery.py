@@ -46,6 +46,9 @@ _LDJSON_RE = re.compile(
     r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
     re.IGNORECASE | re.DOTALL,
 )
+# json_ld_blocks caps: a page's structured data is small; anything past these is noise or abuse.
+_JSONLD_MAX_BLOCKS = 32
+_JSONLD_MAX_BLOCK_CHARS = 256 * 1024
 _XML_PREFIXES = ("<?xml", "<urlset", "<sitemapindex")
 _HTML_MARKERS = ("<!doctype html", "<html")
 
@@ -246,14 +249,31 @@ def _llms_txt(origin: str, seed_internal: bool) -> list[str]:
     return found
 
 
+def json_ld_blocks(html: str) -> list[Json]:
+    """The parsed ``application/ld+json`` blocks of an HTML page, in page order (#314).
+
+    A page's own machine-readable summary: a 200 page behind an in-page sign-in modal can
+    still carry its full content here. Best effort and bounded: a malformed block or one
+    over 256 KB is skipped (so is one nested too deeply to parse), and at most 32 blocks
+    are returned. ``discover``'s ``json_ld_types`` come from the same bounded parse.
+    """
+    blocks: list[Json] = []
+    for raw in _LDJSON_RE.findall(html):
+        if len(raw) > _JSONLD_MAX_BLOCK_CHARS:
+            continue
+        try:
+            blocks.append(json.loads(raw))
+        except (ValueError, TypeError, RecursionError):
+            continue  # malformed or too deeply nested JSON-LD block → skip
+        if len(blocks) == _JSONLD_MAX_BLOCKS:
+            break
+    return blocks
+
+
 def _json_ld_types(html: str) -> list[str]:
     types: list[str] = []
     seen: set[str] = set()
-    for block in _LDJSON_RE.findall(html):
-        try:
-            data = json.loads(block)
-        except (ValueError, TypeError):
-            continue  # malformed JSON-LD block → skip
+    for data in json_ld_blocks(html):
         for t in _types_in(data):
             if t not in seen:
                 seen.add(t)

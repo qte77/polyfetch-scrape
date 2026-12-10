@@ -6,7 +6,7 @@ import respx
 
 from polyfetch_scrape.errors import GoneError
 from polyfetch_scrape.response import Response
-from polyfetch_scrape.utils.discovery import discover
+from polyfetch_scrape.utils.discovery import discover, json_ld_blocks
 
 _HTML_SHELL = b"<!doctype html><html><head></head><body>app</body></html>"
 _RESOLVER = "polyfetch_scrape.utils._ssrf._resolve"
@@ -229,3 +229,47 @@ def test_respx_integration_reads_robots_sitemap() -> None:
     respx.route().mock(return_value=httpx.Response(404))  # every other probe absent
 
     assert discover("https://ex.com").sitemaps == ("https://ex.com/sitemap.xml",)
+
+
+# --- json_ld_blocks: the parsed blocks themselves (#314) -------------------------------
+
+
+def test_json_ld_blocks_returns_parsed_blocks_in_page_order_skipping_malformed() -> None:
+    html = (
+        '<script type="application/ld+json">{"@type": "SocialMediaPosting",'
+        ' "articleBody": "full text"}</script>'
+        '<script type="application/ld+json">not-json {{</script>'
+        '<script type=\'application/ld+json\'>[{"@type": "Organization"}]</script>'
+    )
+
+    assert json_ld_blocks(html) == [
+        {"@type": "SocialMediaPosting", "articleBody": "full text"},
+        [{"@type": "Organization"}],
+    ]
+
+
+def test_json_ld_blocks_skips_an_oversized_block() -> None:
+    big = '{"@type": "Thing", "x": "' + "a" * (256 * 1024) + '"}'
+    html = (
+        f'<script type="application/ld+json">{big}</script>'
+        '<script type="application/ld+json">{"@type": "Event"}</script>'
+    )
+
+    assert json_ld_blocks(html) == [{"@type": "Event"}]
+
+
+def test_json_ld_blocks_caps_the_number_of_blocks() -> None:
+    html = '<script type="application/ld+json">{"@type": "Event"}</script>' * 40
+
+    assert len(json_ld_blocks(html)) == 32
+
+
+def test_json_ld_blocks_skips_a_too_deeply_nested_block() -> None:
+    # Under the size cap, but deep enough to make json.loads raise RecursionError.
+    deep = "[" * 100_000
+    html = (
+        f'<script type="application/ld+json">{deep}</script>'
+        '<script type="application/ld+json">{"@type": "Event"}</script>'
+    )
+
+    assert json_ld_blocks(html) == [{"@type": "Event"}]

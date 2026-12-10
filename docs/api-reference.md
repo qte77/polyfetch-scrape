@@ -322,7 +322,7 @@ exc.body_excerpt  # str | None — that response's body, truncated to 2 KB and d
 
 ## Structured-source discovery (`utils.discovery`)
 
-Semi-public helper (import by module path — `from polyfetch_scrape.utils.discovery import discover`; not re-exported from the package root). Reports the cheaper-than-HTML entrypoints a site advertises, purely at the fetch layer — it returns URLs/types only and never extracts content.
+Semi-public helper (import by module path — `from polyfetch_scrape.utils.discovery import discover`; not re-exported from the package root). Reports the cheaper-than-HTML entrypoints a site advertises, purely at the fetch layer — `discover()` returns URLs/types only and never extracts content. `json_ld_blocks()` below is the one exception: it parses a page you already fetched.
 
 ```python
 discover(url: str) -> DiscoveredSources
@@ -338,6 +338,17 @@ discover(url: str) -> DiscoveredSources
 ```
 
 CLI: `polyfetch discover <url> [--json]` (the `--json` payload is `asdict(DiscoveredSources)`).
+
+```python
+json_ld_blocks(html: str) -> list[Json]
+      # The parsed <script type="application/ld+json"> blocks of a page, in page order (#314).
+      # Best effort and bounded: a malformed, too deeply nested or over-256-KB block is skipped;
+      # at most 32 returned. discover()'s json_ld_types come from the same bounded parse.
+      # Pure: no fetch. On a Response you already have:
+      #   json_ld_blocks(resp.body.decode("utf-8", errors="replace"))
+```
+
+CLI: `polyfetch fetch <url> --json --jsonld` adds the result as the `jsonld` key (see [USING.md](../USING.md) "Output schema").
 
 ## Robots.txt compliance helper (`utils.robots`, opt-in)
 

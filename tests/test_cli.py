@@ -229,6 +229,63 @@ def test_fetch_har_flag_builds_render_options(monkeypatch: pytest.MonkeyPatch) -
     assert render.record_har_path == Path("captured.har")  # type: ignore[attr-defined]
 
 
+_SIGN_IN_MODAL_PAGE = (
+    b"<html><head>"
+    b'<script type="application/ld+json">{"@type": "SocialMediaPosting", '
+    b'"articleBody": "The full post text.", "datePublished": "2026-11-28"}</script>'
+    b'<script type="application/ld+json">{broken</script>'
+    b'</head><body><div role="dialog">Sign in to view more content</div></body></html>'
+)
+
+
+def _page(body: bytes) -> Response:
+    return Response(
+        url="https://x.test/post",
+        status=200,
+        headers={"content-type": "text/html"},
+        body=body,
+        content_type="text/html",
+        backend="patchright",
+    )
+
+
+def test_fetch_jsonld_returns_blocks_behind_a_sign_in_modal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch", lambda url, **kw: _page(_SIGN_IN_MODAL_PAGE))
+
+    result = runner.invoke(app, ["fetch", "https://x.test/post", "--json", "--jsonld"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["jsonld"] == [
+        {
+            "@type": "SocialMediaPosting",
+            "articleBody": "The full post text.",
+            "datePublished": "2026-11-28",
+        }
+    ]
+
+
+def test_fetch_json_without_jsonld_flag_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch", lambda url, **kw: _page(_SIGN_IN_MODAL_PAGE))
+
+    result = runner.invoke(app, ["fetch", "https://x.test/post", "--json"])
+
+    assert result.exit_code == 0
+    assert "jsonld" not in json.loads(result.stdout)
+
+
+@pytest.mark.parametrize(
+    "extra", [[], ["--json", "--show-body"], ["--json", "--output", "page.html"]]
+)
+def test_fetch_jsonld_needs_json_and_an_in_memory_body(extra: list[str]) -> None:
+    result = runner.invoke(app, ["fetch", "https://x.test/post", "--jsonld", *extra])
+
+    assert result.exit_code == 2
+    # Rich styles the dashes of an option name apart from the name in CI: match the name.
+    assert "jsonld" in result.output
+
+
 def test_fetch_headless_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, object] = {}
 

@@ -105,7 +105,7 @@ with render_session(url) as s:
 | `polyfetch devices` | list the device presets usable with `fetch --device`, one per line |
 | `polyfetch --help` / `polyfetch --version` | discover the surface / print version |
 
-`fetch` flags: `--tier httpx|curl_cffi|patchright` (pin one backend, skip fallback), `--min-tier`/`--max-tier httpx|curl_cffi|patchright` (bound the fallback range; `--max-tier curl_cffi` never launches a browser), `--max-attempts N`, `--timeout S`, `--browser chrome|firefox`, `--method`, `--etag STR` / `--if-modified-since STR` (conditional GET → `If-None-Match` / `If-Modified-Since`; `304` on a match), `--json`, `--show-body`, `--output FILE` / `-o FILE`.
+`fetch` flags: `--tier httpx|curl_cffi|patchright` (pin one backend, skip fallback), `--min-tier`/`--max-tier httpx|curl_cffi|patchright` (bound the fallback range; `--max-tier curl_cffi` never launches a browser), `--max-attempts N`, `--timeout S`, `--browser chrome|firefox`, `--method`, `--etag STR` / `--if-modified-since STR` (conditional GET → `If-None-Match` / `If-Modified-Since`; `304` on a match), `--json`, `--jsonld` (with `--json`: add the page's parsed JSON-LD blocks, see the schema below), `--show-body`, `--output FILE` / `-o FILE`.
 
 `fetch` **request body flags:** `--json-body VALUE` (parsed with `json.loads`, sent as `fetch()`'s `json=`) or `--data VALUE` (sent raw as `fetch()`'s `content=`) — mutually exclusive (`exit 2` if both are given). `VALUE` is a literal string, `@path` to read a file, or `@-` to read stdin — handy for a large payload. Invalid JSON in `--json-body` exits `2` with a parse-error message. Both flags are httpx/curl_cffi-tier only: the patchright tier is GET-only and raises a clear `FetchError` if either is combined with `--tier patchright` (or an auto-escalation would reach it).
 
@@ -162,6 +162,11 @@ with render_session(url) as s:
   redirect (301/308), present **only** when the response was one; absent otherwise. polyfetch does not
   auto-follow redirects (SSRF-safe, transparent), so on a 301 you get `status:301, bytes:0` — read this
   key and re-fetch the target yourself. Temporary redirects (302/303/307) never set it.
+- `jsonld` (fetch `--json --jsonld` only) = the page's parsed `<script type="application/ld+json">`
+  blocks, in page order; `[]` when there are none. Malformed blocks and blocks over 256 KB are
+  skipped, and at most 32 are returned. `--jsonld` needs `--json`, and is a usage error (exit `2`)
+  with `--show-body` or `--output`. From Python: `json_ld_blocks(resp.body.decode("utf-8", errors="replace"))` from
+  `polyfetch_scrape.utils.discovery` ([`docs/api-reference.md`](docs/api-reference.md)).
 - Need the page content, not metadata? use `--show-body`.
 
 > **UA substitution — a `200` is not proof a site is open to every client.** The httpx tier
@@ -251,6 +256,8 @@ xvfb-run -a uv run --project <polyfetch> polyfetch fetch <url> --tier patchright
 - A dated snapshot URL serves the Wayback viewer page. The `id_` form (`/web/<timestamp>id_/<url>`) returns the original bytes.
 
 Date anything read from a capture to the capture's timestamp, not the fetch date: an old capture says nothing about the page today.
+
+**A sign-in modal is not a block.** A `200` page that shows an in-page "sign in to see more" modal is a normal response: the page is there, only the visible view is covered. Such a page often carries its content in JSON-LD, the site's own machine-readable summary (for a post, a `SocialMediaPosting` block with `articleBody`). Read it with `fetch <url> --json --jsonld` instead of scraping around the modal ([#314](https://github.com/qte77/polyfetch-scrape/issues/314)). Whether you may fetch the site at all (robots.txt, terms) stays your decision.
 
 ## Gotchas
 
