@@ -398,7 +398,8 @@ archive_refusal(url: str, *, private_request: bool) -> str | None
       # Why url must not go to a public archive, or None when it may. Refuses: private_request
       # (the caller's request carried a session, cookies or an auth header); a username or
       # password in the URL; any query string or fragment (either may carry a token); a
-      # non-http(s) scheme; no host; a malformed URL; a host that is or resolves to an
+      # non-http(s) scheme; no host; a malformed URL; a local or single-label host name
+      # (intranet, *.local, *.internal, ...; no DNS); a host that is or resolves to an
       # internal address (the shared SSRF guard). An opaque share-by-link path is not
       # detectable: passing only public URLs stays the caller's job.
 
@@ -407,8 +408,9 @@ fetch_archived(url: str, *, private_request: bool = False, timeout: float = 30.0
       # archive_refusal first (raises before any request), then one CDX index lookup for the
       # newest 200 capture, then one read of its original bytes (/web/<timestamp>id_/<url>).
       # Both go through fetch(..., max_tier="curl_cffi"); stream_to applies to the read only.
-      # Raises ArchiveUnavailable on a refusal, no capture, a failed lookup or read, or a
-      # non-2xx read (redirects are not followed).
+      # Raises ArchiveUnavailable on a refusal, no usable capture (an index row without a
+      # valid timestamp or http(s) URL counts as none), a failed lookup or read, or a
+      # non-2xx read.
 
 ArchiveCapture(url: str, archived_at: str)  # frozen; the dated capture URL, and when the
       # archive captured the page (ISO 8601, UTC). Date what you read to archived_at.
