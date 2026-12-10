@@ -79,3 +79,31 @@ Both 403 rows carry a *browser* User-Agent, so the block does not key on the UA 
 - To see which of those residual signals your own session shows, call `RenderSession.fingerprint_report()` ([#179](https://github.com/qte77/polyfetch-scrape/issues/179); diagnostic only, no spoofing; see [`api-reference.md`](api-reference.md)).
 - Patchright tracks upstream Playwright closely: at probe time, upstream Playwright is `v1.59.1` ([microsoft/playwright releases](https://github.com/microsoft/playwright/releases)) and Patchright is `v1.58.2` ([Patchright PyPI](https://pypi.org/project/patchright/)) — typically <1 minor version of lag. Patchright README notes: *"bugs due to Playwright codebase changes may occur. Fixes for these bugs might take a few days to be released"* ([README → Development](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python#development)).
 - "Stars aren't a quality signal" applies here — Patchright's star count, a small fraction of Playwright's, reflects niche audience, not maturity. Better signals: upstream-tracking releases, listed in active anti-detect comparisons (this doc), and the explicit list of bot-detection products it claims to pass ([README → Stealth](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python#stealth): Brotector, Cloudflare, Kasada, Akamai, Shape/F5, Datadome, Fingerprint.com, CreepJS, Sannysoft, Incolumitas, IPHey, Browserscan, Pixelscan).
+
+## Camoufox licence review (2026-12-10, [#330](https://github.com/qte77/polyfetch-scrape/issues/330) / [#331](https://github.com/qte77/polyfetch-scrape/issues/331))
+
+Question: may the `camoufox` Docker target install and fetch Camoufox? Sources are first-party only (PyPI metadata, the GitHub API, the repos' own LICENSE files and docs); all of it was read as data, nothing was run. This is a reading of the published licences, not legal advice.
+
+**The earlier "unclear driver licence" claim does not hold.** GitHub reports `NOASSERTION` for [`CamouBrowser/camoucore`](https://github.com/CamouBrowser/camoucore) because its licence detector could not match the file to one known licence. That is not "no licence". The [LICENSE file](https://github.com/CamouBrowser/camoucore/blob/main/python/LICENSE) is the MIT text, with two copyright lines and a paragraph saying the code derives from the Camoufox launcher under the same licence; that extra wording is the likely (unconfirmed) reason the detector gave up. The PyPI metadata of `camoucore` 0.6.5 (`license_expression: MIT`) and the upstream README's Licensing table say MIT too.
+
+| Component | Licence | Source | Status |
+|---|---|---|---|
+| `camoufox` 0.5.9 (PyPI package, the Python launcher) | MIT | [PyPI metadata](https://pypi.org/project/camoufox/): `license` MIT plus the MIT classifier | verified (metadata; the wheel's own LICENSE file was not opened) |
+| `camoucore` 0.6.5 (the launcher newer `camoufox` releases pin; repo `CamouBrowser/camoucore`) | MIT | [LICENSE](https://github.com/CamouBrowser/camoucore/blob/main/python/LICENSE), [PyPI](https://pypi.org/project/camoucore/) | verified |
+| Repo `daijro/camoufox` (browser patches, build system) | MPL-2.0, the licence of the Firefox source it modifies; the `camoufox/` wrapper directory is MIT | GitHub licence API, [LICENSE](https://github.com/daijro/camoufox/blob/main/LICENSE), README "Licensing" table | verified |
+| Patched Firefox binary (what `camoufox fetch` downloads) | MPL-2.0 for the patches and build; Firefox itself is MPL-2.0 | Release zips on [daijro/camoufox releases](https://github.com/daijro/camoufox/releases) (about 1.3 GB for Linux x86_64); the launcher's `repos.yml` also lists a third-party fork as an alternative source, which we do not use | verified for the patches (README); Firefox's bundled third-party parts not checked |
+| Playwright Python package (pulled in by the launcher, pinned `<1.63`) | Apache-2.0 | GitHub licence API for `microsoft/playwright-python` | verified |
+| Juggler (Firefox automation protocol, part of the browser build) | not stated separately by upstream | Camoufox README says Playwright drives it through that layer | unverified |
+| `fpgen` (fingerprint generator dependency) | Apache-2.0 | [PyPI metadata](https://pypi.org/project/fpgen/) | verified |
+| Bundled fonts (a release asset, `font-bundle-v4`, about 1500 files staged into every browser package) | **No licence stated.** The font docs say the set holds Windows and macOS faces (for example Apple Color Emoji, Wingdings, Lucida Sans) and that Adobe fonts were removed because Adobe permits no redistribution | [docs/FONTS.md](https://github.com/daijro/camoufox/blob/main/docs/FONTS.md), [release notes](https://github.com/daijro/camoufox/releases/tag/font-bundle-v4); not covered by the README's Licensing table | unclear; zip contents not inspected |
+| GeoIP database (only with the `camoufox[geoip]` extra) | GPL-3.0 per GitHub for the database repo `daijro/geoip-all-in-one` | GitHub licence API; the data's own terms not checked | verified (repo only); the image does not install the extra |
+
+**Conclusion: conditional, not blocked.**
+
+- The Python launcher and its dependencies are permissive (MIT, Apache-2.0). Installing them at a pinned version is fine.
+- The browser is MPL-2.0. Downloading it at build time and running it is ordinary use. Passing the binary on to others carries MPL's duties (notice, and the source of modified MPL files stays available, which upstream's public repo provides).
+- The font bundle is the part with no stated licence and with third-party proprietary-looking faces. That is a reason **not to publish a prebuilt camoufox image to a registry** until upstream says what the fonts are licensed under. A Dockerfile that downloads everything from upstream at build time, built for our own use and never pushed (as `docker-camoufox.yml` does), redistributes nothing.
+- Skip the `[geoip]` extra. Its database is GPL-3.0 and the image has no use for it.
+- Camoufox stays outside the package: no `src/` dependency, no tier in the auto fallback chain, and no fingerprint spoofing in polyfetch ([`docs/architecture.md`](architecture.md)).
+
+Open item for the owner: whether to ask upstream for the font licence, since that is the only unclear component.

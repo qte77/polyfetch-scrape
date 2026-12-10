@@ -1,0 +1,39 @@
+---
+name: Docker (camoufox)
+
+# Builds the separate camoufox image (#330) and reports whether it launches as a non-root
+# user. Only runs when the Dockerfile changes: the image downloads a ~1.3 GB browser that no
+# polyfetch source change affects. Nothing is pushed to any registry; no secret is used.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .github/workflows/docker-camoufox.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Camoufox is not a polyfetch tier (#330); this job never blocks the PR.
+  camoufox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build --target camoufox -t polyfetch-camoufox:smoke .
+      - run: docker run --rm polyfetch-camoufox:smoke version
+      - name: Non-root headless launch
+        run: |
+          docker run --rm --entrypoint sh polyfetch-camoufox:smoke -c '
+            set -e
+            test "$(id -u)" != 0
+            python - <<PY
+          from camoufox.sync_api import Camoufox
+          with Camoufox(headless=True) as browser:
+              page = browser.new_page()
+              page.set_content("<title>camoufox-smoke</title>")
+              print(page.title())
+          PY'
