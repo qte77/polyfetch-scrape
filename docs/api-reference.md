@@ -182,12 +182,15 @@ RenderOptions(
 #     nothing to redact). Detectability by anti-automation fingerprinting scripts beyond the
 #     two signals checked above is UNVERIFIED.
 # read_only=True — survey an untrusted page without changing anything (#311). Routes every
-#     request of the context (popups too): aborts any non-GET request (form posts, beacons,
-#     API writes) and any top-level navigation off the start page (another host, or a path
-#     outside the start URL's path: /posts/a allows /posts/a?x and /posts/a/b, not
-#     /posts/ab). GETs for subresources and iframes continue; service workers are blocked
-#     so the route sees every request. NOT covered: a redirect the browser follows after an
-#     allowed request, and WebSocket traffic. A guard, not a sandbox: page scripts still run.
+#     http(s) request of the context (popups too): aborts any non-GET request (form posts,
+#     beacons, API writes) and any top-level navigation outside the start URL's scope —
+#     another scheme, host or port, or a path outside the start path's prefix: /posts/a
+#     allows /posts/a?x and /posts/a/b, not /posts/ab; a start URL with no path scopes the
+#     whole host. Both URLs are normalised first (host case, default port, userinfo,
+#     percent-encoding, dot segments); a URL that can't be parsed is aborted. GETs for
+#     subresources and iframes continue; service workers are blocked so the route sees every
+#     http(s) request. NOT covered: a redirect the browser follows after an allowed request,
+#     and WebSocket traffic. A guard, not a sandbox: page scripts still run.
 
 RenderAction(verb, selector=None, text=None, value=None, ms=None)
 # verb: "click"(selector) | "click_text"(text) | "fill"(selector,value)

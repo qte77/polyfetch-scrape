@@ -307,9 +307,9 @@ def render_session(
     records request/response bodies or header values. Off by default (zero overhead).
 
     ``read_only=True`` surveys an untrusted page without changing anything (#311): a
-    non-GET request is aborted, so is a top-level navigation off the start page, and
-    service workers are blocked. ``submit()`` of a POST form then does nothing on the
-    server. Scope and gaps: ``RenderOptions.read_only``.
+    non-GET request is aborted, so is a top-level navigation outside the start URL's scope
+    (scheme, host, port and path prefix), and service workers are blocked. ``submit()`` of
+    a POST form then does nothing on the server. Scope and gaps: ``RenderOptions.read_only``.
 
     Use as a context manager::
 

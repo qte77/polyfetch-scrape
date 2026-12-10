@@ -147,11 +147,12 @@ class RenderOptions:
       HAR/diagnostics paths that explicitly redact ``Set-Cookie``). Detectability by
       anti-automation fingerprinting scripts beyond the two signals checked above is
       UNVERIFIED.
-    - ``read_only``: survey an untrusted page without changing anything (#311). Every request
-      of the context is routed: a non-GET request (a form post, a beacon, an API write) is
-      aborted, and so is a top-level navigation off the start page (another host, or a path
-      outside the start URL's path). GETs for subresources and iframes continue. Service
-      workers are blocked, so the route sees every request. Not covered: a redirect the
+    - ``read_only``: survey an untrusted page without changing anything (#311). Every
+      http(s) request of the context is routed: a non-GET request (a form post, a beacon, an
+      API write) is aborted, and so is a top-level navigation outside the start URL's scope
+      (another scheme, host or port, or a path outside the start path's prefix; no start
+      path scopes the whole host). GETs for subresources and iframes continue. Service
+      workers are blocked, so the route sees every http(s) request. Not covered: a redirect the
       browser follows after an allowed request, and WebSocket traffic. A guard, not a
       sandbox: the page's scripts still run. Off by default.
     """

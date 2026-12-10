@@ -412,8 +412,9 @@ failed walk without adding your own try/except.
 
 To survey a page's design (hover controls, scroll, open menus and tabs) without
 submitting a form, following a link off the page or firing a write, pass
-`read_only=True` (#311). Non-GET requests and top-level navigation off the start
-page are aborted; everything the page needs to render still loads:
+`read_only=True` (#311). Non-GET requests and top-level navigation outside the start
+URL's scope (another scheme, host or port, or a path outside the start path's prefix)
+are aborted; everything the page needs to render still loads:
 
 ```python
 with render_session(url, read_only=True, viewport=(390, 844)) as s:
