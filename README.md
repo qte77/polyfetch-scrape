@@ -42,6 +42,7 @@ print(r.status, r.backend)  # e.g. 200 httpx — which tier answers depends on t
 - **Browser tier with DevTools capture.** Waits, screenshots, scripted actions, device/locale/colour-scheme emulation, video and HAR recording, headed launch, and console/network/JS-error capture — opt-in on `fetch`, always on in the interactive `render_session` — plus a `read_only` guard for surveying an untrusted page without submitting or navigating away.
 - **Requests and politeness.** Conditional GET (`etag`/`last_modified`), `json`/`content` request bodies, a per-host `Throttle`, an opt-in robots.txt check, and opt-in SSRF-safe connect pinning (`pinned_ip`/`pinned_host`, httpx/curl_cffi tiers).
 - **Structured-first discovery.** `discover(url)` reports sitemaps, RSS/Atom/iCal feeds, `llms.txt` and JSON-LD `@type`s, and `fetch --json --jsonld` adds a page's parsed JSON-LD blocks, so consumers parse structured data instead of HTML.
+- **Opt-in archive fallback.** `fetch --archive-fallback` reads the newest existing Wayback Machine capture of a public page when every tier fails; it sends the URL to the Internet Archive, so it refuses query strings, sessions and internal hosts.
 - **Library, CLI, or env-borrow** from another repo or agent ([`USING.md`](USING.md)).
 
 Full options: [API reference](docs/api-reference.md). Empirical anti-bot findings: [scraping landscape](docs/scraping-landscape.md).

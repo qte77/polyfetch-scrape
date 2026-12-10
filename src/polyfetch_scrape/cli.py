@@ -9,18 +9,19 @@ from dataclasses import asdict
 from enum import StrEnum
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, NoReturn, cast
 
 import typer
 
 from polyfetch_scrape._backends.patchright_backend import available_devices
 from polyfetch_scrape._platform import MUSL_UNSUPPORTED_MSG, is_musl
 from polyfetch_scrape.client import Browser, Tier, fetch
-from polyfetch_scrape.errors import FetchError
+from polyfetch_scrape.errors import AuthRequired, FetchError, GoneError, LegalBlock
 from polyfetch_scrape.render_options import ColorScheme, RenderOptions
 from polyfetch_scrape.response import Response
 from polyfetch_scrape.retry import RetryPolicy
 from polyfetch_scrape.throttle import Throttle
+from polyfetch_scrape.utils.archive import archive_refusal, fetch_archived
 from polyfetch_scrape.utils.discovery import DiscoveredSources, discover, json_ld_blocks
 
 
@@ -456,6 +457,15 @@ def fetch_cmd(
             "Exit 1 and no partial file on any failure; an existing FILE stays as it was.",
         ),
     ] = None,
+    archive_fallback: Annotated[
+        bool,
+        typer.Option(
+            "--archive-fallback",
+            help="When every tier fails (not on 401/404/410/451), read the newest existing "
+            "Wayback Machine capture instead. Sends the URL to the Internet Archive; "
+            "public GET URLs only (no query string, no --storage-state).",
+        ),
+    ] = False,
 ) -> None:
     """Fetch a single URL through the fallback chain."""
     if output is not None and show_body:
@@ -463,6 +473,13 @@ def fetch_cmd(
     _check_jsonld(jsonld, json_output=json_output, in_memory=output is None and not show_body)
     policy = RetryPolicy(max_attempts=max_attempts)
     body_json, body_content = _resolve_body(json_body, data)
+    if archive_fallback:
+        _check_archive_fallback(
+            url,
+            method=method,
+            has_body=body_json is not None or body_content is not None,
+            private_request=storage_state is not None,
+        )
     _ensure_output_dirs(screenshot_out, video_out, har_out)
     render = _build_render_options(
         wait_until=wait_until,
@@ -480,6 +497,7 @@ def fetch_cmd(
         storage_state=storage_state,
         browser_args=browser_arg,
     )
+    archive_fields: dict[str, str] = {}
     try:
         resp = fetch(
             url,
@@ -500,11 +518,11 @@ def fetch_cmd(
     except ValueError as exc:  # bad argument (e.g. unknown device preset) — not a fetch failure
         raise typer.BadParameter(str(exc)) from exc
     except FetchError as exc:
-        if json_output:
-            typer.echo(json.dumps(_error_payload(url, exc)))
-        else:
-            typer.echo(f"{type(exc).__name__}: {exc}", err=True)
-        raise typer.Exit(1) from exc
+        if not archive_fallback or isinstance(exc, _NOT_ARCHIVABLE):
+            _exit_fetch_error(url, exc, json_output=json_output)
+        resp, archive_fields = _archived_or_exit(
+            url, exc, json_output=json_output, timeout=timeout, output=output
+        )
 
     _emit_fetch_result(
         resp,
@@ -513,7 +531,56 @@ def fetch_cmd(
         output=output,
         screenshot_out=screenshot_out,
         jsonld=jsonld,
+        archive_fields=archive_fields,
     )
+
+
+# Terminal answers the archive can't or mustn't stand in for: nothing there (404/410),
+# a private page (401/407), a legal block (451).
+_NOT_ARCHIVABLE = (GoneError, AuthRequired, LegalBlock)
+
+
+def _check_archive_fallback(
+    url: str, *, method: str, has_body: bool, private_request: bool
+) -> None:
+    """``--archive-fallback`` is for public GET pages only; refuse before any fetch (#332)."""
+    if method.upper() != "GET" or has_body:
+        raise typer.BadParameter("--archive-fallback works only for a GET without a request body")
+    reason = archive_refusal(url, private_request=private_request)
+    if reason is not None:
+        raise typer.BadParameter(f"--archive-fallback refused: {reason}")
+
+
+def _archived_or_exit(
+    url: str, exc: FetchError, *, json_output: bool, timeout: float, output: Path | None
+) -> tuple[Response, dict[str, str]]:
+    """Every tier failed: read the newest Wayback capture, or exit 1 with both errors.
+
+    Returns the capture read and the ``--json`` fields it adds: ``url`` stays the one
+    asked for, the other summary fields describe the capture read.
+    """
+    try:
+        resp, capture = fetch_archived(url, timeout=timeout, stream_to=output)
+    except FetchError as archive_exc:
+        _exit_fetch_error(url, exc, json_output=json_output, archive_error=archive_exc)
+    # Always, on stderr: with --show-body the body on stdout carries no other provenance.
+    typer.echo(f"served from the Wayback capture of {capture.archived_at}: {capture.url}", err=True)
+    return resp, {"url": url, "archived_at": capture.archived_at, "archive_url": capture.url}
+
+
+def _exit_fetch_error(
+    url: str, exc: FetchError, *, json_output: bool, archive_error: FetchError | None = None
+) -> NoReturn:
+    if json_output:
+        payload = _error_payload(url, exc)
+        if archive_error is not None:
+            payload["archive_error"] = str(archive_error)
+        typer.echo(json.dumps(payload))
+    else:
+        typer.echo(f"{type(exc).__name__}: {exc}", err=True)
+        if archive_error is not None:
+            typer.echo(f"archive fallback: {archive_error}", err=True)
+    raise typer.Exit(1) from exc
 
 
 def _check_jsonld(jsonld: bool, *, json_output: bool, in_memory: bool) -> None:
@@ -530,6 +597,7 @@ def _emit_fetch_result(
     output: Path | None,
     screenshot_out: Path | None,
     jsonld: bool = False,
+    archive_fields: dict[str, str],
 ) -> None:
     """Everything ``fetch`` prints or writes once the fetch has succeeded."""
     if screenshot_out is not None and resp.screenshot is not None:
@@ -539,7 +607,7 @@ def _emit_fetch_result(
         _write_body(resp)
         return
 
-    payload = _summarize(resp)
+    payload = _summarize(resp) | archive_fields  # archive_fields: #332, empty unless archived
     if output is not None and resp.saved_to is None:
         _report_not_saved(resp, output, payload if json_output else None)
     if json_output and resp.screenshot is not None:
