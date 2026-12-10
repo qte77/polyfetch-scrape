@@ -161,14 +161,14 @@ docker_build:  ## Build the polyfetch container image (needs docker). Usage: mak
 
 docker_smoke: docker_build  ## Smoke-test the image: doctor, headed doctor under xvfb, non-root, one fixture fetch per tier (needs docker)
 	docker run --rm "$(DOCKER_IMAGE)" doctor
-	docker run --rm --entrypoint xvfb-run "$(DOCKER_IMAGE)" -a polyfetch doctor --headed
-	test "$$(docker run --rm --entrypoint id "$(DOCKER_IMAGE)" -u)" != 0
-	docker run --rm --entrypoint sh "$(DOCKER_IMAGE)" -c ' \
+	docker run --rm --init --entrypoint xvfb-run "$(DOCKER_IMAGE)" -a polyfetch doctor --headed
+	uid="$$(docker run --rm --entrypoint id "$(DOCKER_IMAGE)" -u)" && test -n "$$uid" && test "$$uid" != 0
+	docker run --rm --init --network none --entrypoint sh "$(DOCKER_IMAGE)" -c ' \
 		set -eu; mkdir fixture; echo "<h1>polyfetch-smoke</h1>" > fixture/index.html; \
 		python -m http.server --bind 127.0.0.1 --directory fixture 8765 >/dev/null 2>&1 & \
 		sleep 2; \
 		for tier in httpx curl_cffi patchright; do \
-			polyfetch fetch http://127.0.0.1:8765/ --tier $$tier --json | grep -q polyfetch-smoke; \
+			polyfetch fetch http://127.0.0.1:8765/ --tier $$tier --show-body | grep -q polyfetch-smoke; \
 			echo "tier $$tier ok"; \
 		done'
 

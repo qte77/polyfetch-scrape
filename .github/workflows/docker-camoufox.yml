@@ -28,6 +28,7 @@ jobs:
       - name: Non-root headless launch
         run: |
           docker run --rm --entrypoint sh polyfetch-camoufox:smoke -c '
+            set -e
             test "$(id -u)" != 0
             python - <<PY
           from camoufox.sync_api import Camoufox

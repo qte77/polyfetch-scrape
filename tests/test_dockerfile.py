@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DOCKERFILE = (ROOT / "Dockerfile").read_text(encoding="utf-8")
 # The uv image is pinned by exact version tag: the registry needs a token to resolve a
 # digest read-only, so dependabot's docker ecosystem owns that pin.
-_TAG_PINNED_PREFIX = "ghcr.io/astral-sh/uv:"
+_TAG_PINNED = re.compile(r"ghcr\.io/astral-sh/uv:\d+\.\d+\.\d+")
 
 
 def _stages() -> dict[str, list[str]]:
@@ -33,7 +33,7 @@ def test_every_from_pinned_by_digest() -> None:
     for image in froms:
         if image.lower() in stage_names:
             continue
-        assert "@sha256:" in image or image.startswith(_TAG_PINNED_PREFIX), image
+        assert "@sha256:" in image or _TAG_PINNED.fullmatch(image), image
 
 
 def test_polyfetch_stage_ends_non_root() -> None:
