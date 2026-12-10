@@ -8,7 +8,7 @@ import pytest
 from patchright import sync_api as pw_sync
 
 from polyfetch_scrape.errors import FetchError
-from polyfetch_scrape.render_session import render_session
+from polyfetch_scrape.render_session import RenderSession, render_session
 
 # The exported render_session function shadows the submodule attribute, so grab the
 # real module object from sys.modules to patch its sync_playwright.
@@ -112,6 +112,15 @@ def test_page_default_timeouts_set_from_session_timeout(monkeypatch: pytest.Monk
 
     page.set_default_timeout.assert_called_once_with(5000)
     page.set_default_navigation_timeout.assert_called_once_with(5000)
+
+
+def test_render_session_is_the_class(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`render_session` is an alias of `RenderSession`, not a second copy of its signature."""
+    _make_session_chain(monkeypatch)
+
+    assert render_session is RenderSession
+    with render_session("https://example.com") as s:
+        assert isinstance(s, RenderSession)
 
 
 def test_shot_stores_named_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
