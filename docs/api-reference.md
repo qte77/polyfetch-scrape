@@ -228,6 +228,8 @@ with render_session(url, *, wait_until="domcontentloaded", timeout=30.0,
 # auto on exit: teardown; s.console_errors / s.network_failures / s.network_log collected
 #   throughout; on an exception inside the block → an "exception" screenshot is captured
 #   first; s.video_path / s.har_path are set once the context closes, when requested.
+# a headed launch (headless=False) with no display raises a FetchError saying so (use
+#   `xvfb-run -a`, or a display a person can see) — not the doctor hint (#59);
 # a navigation timeout raises FetchError; so does a storage_state path that doesn't exist,
 #   can't be read, or isn't valid JSON — checked before the browser even launches.
 ```
@@ -424,6 +426,8 @@ CLI: `polyfetch fetch <url> --archive-fallback` calls it when every tier fails, 
 `polyfetch doctor [--fix] [--headed]` — checks whether the browser-tier (patchright) Chromium binary is installed; exits non-zero when it's missing. `--fix` installs it. `--headed` probes a headed launch instead of headless — useful to verify a display (e.g. `xvfb-run -a`) actually works, not just that the binary is installed (#190). No Python equivalent — CLI-only. Handy when borrowing this repo's venv via `uv run --project` (see [USING.md](../USING.md)), where the Chromium cache can get wiped between runs. If the browsers path (`PLAYWRIGHT_BROWSERS_PATH`, else the per-OS cache directory) or a parent of it is a symlink whose target is missing, `doctor` names it, and `--fix` creates the target directory before installing, so patchright's installer doesn't fail with ENOENT (#315). **On musl (Alpine)** — patchright publishes no `musllinux` wheel, so the browser tier cannot run there at all; `doctor` detects this and exits non-zero with a message naming the workaround (`--max-tier curl_cffi` / `max_tier="curl_cffi"`) before probing or trying to install anything (#197). The httpx and curl_cffi tiers are unaffected.
 
 `polyfetch devices` — lists the Patchright device preset names usable with `fetch --device` (or `RenderOptions(device=...)`), one per line. Starts the Patchright driver but launches no browser. No public Python equivalent — the enumeration lives in the private backend. For a device the registry doesn't carry, pass a custom bundle instead: `fetch --device-json '{...}'` / `RenderOptions(device={...})`.
+
+`polyfetch takeover URL --save-state FILE [--wait-for-function JS] [--timeout 300]` — opens `URL` in a headed `render_session`, waits for a person to pass the check (Enter at the prompt, or `JS` turning truthy), then calls `save_storage_state(FILE)` and prints `saved storage state to FILE`. Exits `1` and saves nothing on a `FetchError` (including the no-display one), a wait timeout, a closed browser, or end of input at the prompt. The prompt names `$DISPLAY`. `fetch()` never waits on a person: this is CLI-only, with no Python equivalent beyond `render_session` + `save_storage_state`. The file is a credential (see [USING.md](../USING.md#bot-checks-and-challenges)); it is not chmod-ed ([#59](https://github.com/qte77/polyfetch-scrape/issues/59)).
 
 ## Logging
 

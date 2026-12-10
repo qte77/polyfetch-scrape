@@ -353,7 +353,7 @@ def test_headed_launch_without_display_raises_display_fetch_error(
     _page, _context, _browser, pw = _make_session_chain(monkeypatch)
     pw.chromium.launch.side_effect = pw_sync.Error(
         "BrowserType.launch: Target page, context or browser has been closed\n"
-        "Browser logs:\n║ Looks like you launched a headed browser without having a XServer running."
+        "Browser logs:\n║ Looks like you launched a headed browser without a XServer running."
     )
 
     with pytest.raises(FetchError, match=r"display") as excinfo:

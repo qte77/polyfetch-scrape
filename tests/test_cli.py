@@ -1723,7 +1723,9 @@ def test_takeover_enter_saves_state_headed(monkeypatch: pytest.MonkeyPatch, tmp_
     seen = _patch_takeover(monkeypatch, session)
     state = tmp_path / "state.json"
 
-    result = runner.invoke(app, ["takeover", "https://example.com", "--save-state", str(state)], "\n")
+    result = runner.invoke(
+        app, ["takeover", "https://example.com", "--save-state", str(state)], "\n"
+    )
 
     assert result.exit_code == 0
     assert seen["kwargs"]["headless"] is False
