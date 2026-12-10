@@ -1,0 +1,28 @@
+---
+name: Docker
+
+# Builds and smoke-tests the container image (#331). Nothing is pushed to any registry
+# and no secret is used.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - uv.lock
+      - pyproject.toml
+      - src/**
+      - Makefile
+      - .github/workflows/docker.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  polyfetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: make docker_smoke
