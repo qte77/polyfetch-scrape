@@ -10,7 +10,7 @@
 # uv is copied from its own image. The registry needs a token to resolve a digest
 # read-only, so this one is pinned by exact version tag; dependabot's docker ecosystem
 # bumps it.
-FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.14 AS uv
 
 # glibc base: patchright ships no musllinux wheel.
 FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3 AS builder
