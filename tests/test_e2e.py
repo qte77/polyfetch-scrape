@@ -475,6 +475,29 @@ class _NetworkCaptureFixtureHandler(http.server.BaseHTTPRequestHandler):
                 "'data-has-chrome', String(!!window.chrome));"
                 "</script></body></html>",
             )
+        elif self.path == "/fingerprint-check":
+            # Main-world values of the same native getters fingerprint_report() reads (#179).
+            self._html(
+                200,
+                "<html><body><script>"
+                "const gl = (() => { try {"
+                "const g = document.createElement('canvas').getContext('webgl');"
+                "const e = g && g.getExtension('WEBGL_debug_renderer_info');"
+                "return e ? [g.getParameter(e.UNMASKED_VENDOR_WEBGL),"
+                "g.getParameter(e.UNMASKED_RENDERER_WEBGL)] : [null, null];"
+                "} catch (x) { return [null, null]; } })();"
+                # `?? null` keeps every key: JSON.stringify would drop an undefined one.
+                "const p = (f) => { try { return f() ?? null; } catch (x) { return null; } };"
+                "document.documentElement.setAttribute('data-main', JSON.stringify({"
+                "webgl_vendor: gl[0] ?? null, webgl_renderer: gl[1] ?? null,"
+                "webdriver: p(() => navigator.webdriver),"
+                "user_agent: p(() => navigator.userAgent),"
+                "plugins: p(() => navigator.plugins.length),"
+                "mime_types: p(() => navigator.mimeTypes.length),"
+                "languages: p(() => Array.from(navigator.languages)),"
+                "outer_width: p(() => outerWidth), outer_height: p(() => outerHeight)}));"
+                "</script></body></html>",
+            )
         elif self.path == "/driver":
             self._html(
                 200,
@@ -568,6 +591,21 @@ def test_capture_network_does_not_flip_webdriver_or_chrome_signals(
 
     assert off_webdriver == on_webdriver == "false"
     assert off_chrome == on_chrome
+
+
+def test_fingerprint_report_matches_main_world_native_getters(
+    network_capture_fixture_server,
+) -> None:
+    """#179: the report reads from Patchright's isolated world. Native getters (navigator.*,
+    outerWidth, WebGL) should read the same there as in the page's main world, which the
+    fixture page writes into a DOM attribute. Asserts parity only, not which tells appear
+    (those depend on the Chromium build and host)."""
+    with render_session(f"{network_capture_fixture_server}/fingerprint-check") as s:
+        main = json.loads(s.page.locator("html").get_attribute("data-main") or "{}")
+        report = s.fingerprint_report()
+
+    assert report["signals"] == main
+    assert isinstance(report["tells"], list)
 
 
 def test_capture_network_records_ok_404_connrefused_and_sse(
