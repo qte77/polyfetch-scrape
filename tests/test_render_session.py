@@ -346,6 +346,24 @@ def test_missing_browser_raises_fetch_error_with_doctor_hint(
     pw.stop.assert_called_once()
 
 
+def test_headed_launch_without_display_raises_display_fetch_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#59: the driver's no-XServer box must not surface as a doctor hint."""
+    _page, _context, _browser, pw = _make_session_chain(monkeypatch)
+    pw.chromium.launch.side_effect = pw_sync.Error(
+        "BrowserType.launch: Target page, context or browser has been closed\n"
+        "Browser logs:\n║ Looks like you launched a headed browser without a XServer running."
+    )
+
+    with pytest.raises(FetchError, match=r"display") as excinfo:
+        render_session("https://example.com", headless=False).__enter__()
+
+    assert "doctor" not in str(excinfo.value)
+    assert "xvfb-run" in str(excinfo.value)
+    pw.stop.assert_called_once()
+
+
 def test_setup_failure_after_launch_closes_browser_and_driver(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -589,3 +607,45 @@ def test_session_not_block_internal_by_default(monkeypatch: pytest.MonkeyPatch) 
         pass
 
     context.route.assert_not_called()
+
+
+def test_fingerprint_report_one_evaluate_in_isolated_world(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#179: diagnostic only -- exactly one evaluate, Patchright's default isolated world
+    (never isolated_context=False), no CDP session, no extra navigation."""
+    page, context, *_ = _make_session_chain(monkeypatch)
+    page.evaluate.return_value = {
+        "webgl_vendor": None,
+        "webgl_renderer": None,
+        "webdriver": False,
+        "user_agent": "HeadlessChrome/130",
+        "plugins": 0,
+        "mime_types": 0,
+        "languages": ["en-US"],
+        "outer_width": 0,
+        "outer_height": 0,
+    }
+
+    with render_session("https://example.com") as s:
+        report = s.fingerprint_report()
+
+    page.evaluate.assert_called_once()
+    assert "isolated_context" not in page.evaluate.call_args.kwargs
+    context.new_cdp_session.assert_not_called()
+    page.goto.assert_called_once()
+    assert set(report) == {"signals", "tells"}
+    assert report["signals"] == page.evaluate.return_value
+    assert {"webgl_unavailable", "headless_ua", "no_plugins", "zero_outer_size"} <= set(
+        report["tells"]
+    )
+
+
+def test_fingerprint_report_after_close_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    _make_session_chain(monkeypatch)
+
+    with render_session("https://example.com") as s:
+        pass
+
+    with pytest.raises(FetchError, match="closed"):
+        s.fingerprint_report()

@@ -124,11 +124,31 @@ def launch_chromium(pw: Any, opts: RenderOptions) -> Any:
     try:
         return pw.chromium.launch(**_launch_kwargs(opts))
     except PwError as exc:
+        if _is_no_display_error(exc):
+            raise FetchError(_NO_DISPLAY_MSG) from exc
         first_line = (str(exc).strip().splitlines() or [repr(exc)])[0]
         raise FetchError(
             f"patchright: could not launch Chromium ({first_line}); "
             "if the browser is missing, run `polyfetch doctor --fix`"
         ) from exc
+
+
+_NO_DISPLAY_MSG = (
+    "patchright: a headed launch needs a display, and none is available. For an unattended "
+    "run, wrap the command in `xvfb-run -a`; for a manual takeover, use a display a person "
+    "can see (a desktop, X forwarding, or Xvfb with VNC)"
+)
+
+
+def _is_no_display_error(exc: BaseException) -> bool:
+    """True when a launch failed because a headed browser found no X server (#59).
+
+    Patchright reports it as a ``TargetClosedError`` whose first line says nothing; the
+    cause is in the driver's box ("... without having a XServer running") and Chromium's
+    own log line ("Missing X server or $DISPLAY").
+    """
+    text = str(exc)
+    return "XServer" in text or "Missing X server" in text
 
 
 def _launch_kwargs(opts: RenderOptions) -> dict[str, Any]:

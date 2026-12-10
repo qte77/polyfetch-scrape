@@ -23,6 +23,7 @@ from typing import Any
 from patchright.sync_api import TimeoutError as PwTimeoutError
 from patchright.sync_api import sync_playwright
 
+from polyfetch_scrape._backends._fingerprint import fingerprint_report
 from polyfetch_scrape._backends.patchright_backend import (
     apply_cookies,
     attach_capture,
@@ -277,6 +278,25 @@ class RenderSession:
         resolved = Path(path)
         resolved.parent.mkdir(parents=True, exist_ok=True)
         self._context.storage_state(path=str(resolved))
+
+    def fingerprint_report(self) -> dict[str, object]:
+        """Report the automation-fingerprint signals this session shows a page (#179).
+
+        Returns ``{"signals": {...}, "tells": [...]}``: the raw native-getter values (WebGL
+        vendor/renderer, ``navigator.webdriver``, user agent, plugin/mime counts, languages,
+        outer window size) and stable snake_case tags for the ones that look automated.
+        **Diagnostic only** -- it explains a block; it does not change, spoof or forge any
+        signal, and spoofing is an explicit non-goal. Legitimate routes when a target flags
+        the session: reuse a real authenticated session (``storage_state``, #178), run
+        headed, or run on real hardware.
+
+        Opt-in and read-only: one ``page.evaluate`` in Patchright's default isolated world,
+        no navigation, no CDP, no network. Must be called INSIDE the ``with`` block; after it
+        closes this raises ``FetchError``.
+        """
+        if self._context is None:
+            raise FetchError("render_session: fingerprint_report() called after the session closed")
+        return fingerprint_report(self.page)
 
     def _safe_shot(self, name: str) -> None:
         with contextlib.suppress(Exception):

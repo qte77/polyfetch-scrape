@@ -504,6 +504,10 @@ with render_session(dashboard_url, storage_state="session_state.json") as s:
     s.shot("dashboard")
 ```
 
+No display to log in on, or a bot check a script can't pass? `polyfetch takeover URL --save-state FILE`
+opens a headed window for a person, then saves the same file (needs a display they can see; see
+[USING.md](../USING.md#bot-checks-and-challenges)).
+
 The same `storage_state=` (a path **or** a Playwright storage-state mapping) also works
 on the one-shot tier: `fetch(url, render=RenderOptions(storage_state="session_state.json"))`.
 
