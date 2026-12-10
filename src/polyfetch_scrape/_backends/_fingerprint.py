@@ -44,7 +44,8 @@ _FINGERPRINT_JS = """() => {
 _SOFTWARE_GL = re.compile(r"swiftshader|llvmpipe|software", re.IGNORECASE)
 
 # (signal key, predicate on its value, tag). A row applies only when the key is present;
-# several rows may share a tag (reported once).
+# several rows may share a tag (reported once). ``webgl_unavailable`` also covers a WebGL
+# context that exists but lacks the ``WEBGL_debug_renderer_info`` extension (renderer null).
 _TELLS: tuple[tuple[str, Callable[[Any], bool], str], ...] = (
     ("webgl_renderer", lambda v: v is None, "webgl_unavailable"),
     (

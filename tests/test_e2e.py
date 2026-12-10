@@ -485,12 +485,16 @@ class _NetworkCaptureFixtureHandler(http.server.BaseHTTPRequestHandler):
                 "return e ? [g.getParameter(e.UNMASKED_VENDOR_WEBGL),"
                 "g.getParameter(e.UNMASKED_RENDERER_WEBGL)] : [null, null];"
                 "} catch (x) { return [null, null]; } })();"
+                # `?? null` keeps every key: JSON.stringify would drop an undefined one.
+                "const p = (f) => { try { return f() ?? null; } catch (x) { return null; } };"
                 "document.documentElement.setAttribute('data-main', JSON.stringify({"
-                "webgl_vendor: gl[0], webgl_renderer: gl[1],"
-                "webdriver: navigator.webdriver, user_agent: navigator.userAgent,"
-                "plugins: navigator.plugins.length, mime_types: navigator.mimeTypes.length,"
-                "languages: Array.from(navigator.languages),"
-                "outer_width: outerWidth, outer_height: outerHeight}));"
+                "webgl_vendor: gl[0] ?? null, webgl_renderer: gl[1] ?? null,"
+                "webdriver: p(() => navigator.webdriver),"
+                "user_agent: p(() => navigator.userAgent),"
+                "plugins: p(() => navigator.plugins.length),"
+                "mime_types: p(() => navigator.mimeTypes.length),"
+                "languages: p(() => Array.from(navigator.languages)),"
+                "outer_width: p(() => outerWidth), outer_height: p(() => outerHeight)}));"
                 "</script></body></html>",
             )
         elif self.path == "/driver":
