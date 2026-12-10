@@ -27,6 +27,7 @@ from polyfetch_scrape._backends._fingerprint import fingerprint_report
 from polyfetch_scrape._backends.patchright_backend import (
     apply_cookies,
     attach_capture,
+    attach_internal_guard,
     attach_network_capture,
     attach_read_only_guard,
     capture_screenshot,
@@ -106,6 +107,11 @@ class RenderSession:
     (scheme, host, port and path prefix), and service workers are blocked. ``submit()`` of
     a POST form then does nothing on the server. Scope and gaps: ``RenderOptions.read_only``.
 
+    ``block_internal=True`` aborts every http(s) request to an internal address (loopback,
+    link-local, private, metadata IPs) and service workers are blocked (#240 b); it composes
+    with ``read_only``. Scope and gaps (rebinding, redirect hops, WebSocket/WebRTC):
+    ``RenderOptions.block_internal``.
+
     Use as a context manager::
 
         with render_session(url) as s:
@@ -139,6 +145,7 @@ class RenderSession:
         extra_http_headers: Mapping[str, str] | None = None,
         capture_network: bool = False,
         read_only: bool = False,
+        block_internal: bool = False,
     ) -> None:
         self._url = url
         self._wait_until = wait_until
@@ -162,6 +169,7 @@ class RenderSession:
             extra_http_headers=extra_http_headers,
             capture_network=capture_network,
             read_only=read_only,
+            block_internal=block_internal,
         )
         self._pw: Any = None
         self._browser: Any = None
@@ -194,6 +202,7 @@ class RenderSession:
         self._browser = launch_chromium(self._pw, self._opts)
         self._context = self._browser.new_context(**context_kwargs(self._pw, self._opts))
         attach_read_only_guard(self._context, self._url, self._opts)
+        attach_internal_guard(self._context, self._opts)
         apply_cookies(self._context, self._opts)
         if self._opts.extra_http_headers:
             self._context.set_extra_http_headers(dict(self._opts.extra_http_headers))

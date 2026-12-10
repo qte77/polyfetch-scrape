@@ -2523,7 +2523,8 @@ def _guard_verdict(req: MagicMock, start: str = _START) -> str:
     assert pattern == "**/*"
     route = MagicMock(spec=pw_sync.Route)
     handler(route, req)
-    assert route.abort.call_count + route.continue_.call_count == 1
+    assert route.abort.call_count + route.fallback.call_count == 1
+    route.continue_.assert_not_called()  # continue_ would end the handler chain
     return "abort" if route.abort.called else "continue"
 
 
@@ -2628,6 +2629,210 @@ def test_fetch_attempt_routes_before_the_page_opens(monkeypatch: pytest.MonkeyPa
         timeout=5.0,
         policy=RetryPolicy(max_attempts=1),
         render=RenderOptions(read_only=True),
+    )
+
+    names = [c[0] for c in context.mock_calls]
+    assert names.index("route") < names.index("new_page")
+
+
+# --------------------------------------------------------------------------- #
+# block_internal guard (#240 b): abort requests to internal addresses
+# --------------------------------------------------------------------------- #
+
+_RESOLVER = "polyfetch_scrape.utils._ssrf._resolve"
+
+
+def _internal_handler(opts: RenderOptions | None = None) -> Any:
+    context = MagicMock(spec=pw_sync.BrowserContext)
+    patchright_backend.attach_internal_guard(context, opts or RenderOptions(block_internal=True))
+    pattern, handler = context.route.call_args.args
+    assert pattern == "**/*"
+    return handler
+
+
+def _route_verdict(handler: Any, req: MagicMock) -> str:
+    route = MagicMock(spec=pw_sync.Route)
+    handler(route, req)
+    assert route.abort.call_count + route.fallback.call_count == 1
+    route.continue_.assert_not_called()
+    return "abort" if route.abort.called else "fallback"
+
+
+def test_internal_guard_not_attached_by_default() -> None:
+    context = MagicMock(spec=pw_sync.BrowserContext)
+
+    patchright_backend.attach_internal_guard(context, RenderOptions())
+
+    context.route.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1/",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://[::1]/",
+        "http://[::ffff:127.0.0.1]/",
+        "http://100.100.100.200/",
+        "https://10.0.0.5:8443/admin",
+    ],
+)
+def test_internal_guard_aborts_internal_literals(url: str) -> None:
+    assert _route_verdict(_internal_handler(), _fake_routed_request(url)) == "abort"
+
+
+def test_internal_guard_aborts_hostname_resolving_internal(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_RESOLVER, lambda _h: ["10.0.0.5"])
+
+    assert _route_verdict(_internal_handler(), _fake_routed_request("http://x.test/")) == "abort"
+
+
+def test_internal_guard_aborts_mixed_public_and_internal_answers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(_RESOLVER, lambda _h: ["93.184.216.34", "10.0.0.5"])
+
+    assert _route_verdict(_internal_handler(), _fake_routed_request("http://x.test/")) == "abort"
+
+
+def test_internal_guard_falls_back_for_public_hosts() -> None:
+    handler = _internal_handler()
+
+    assert _route_verdict(handler, _fake_routed_request("https://example.com/a")) == "fallback"
+    assert _route_verdict(handler, _fake_routed_request("http://93.184.216.34/")) == "fallback"
+
+
+@pytest.mark.parametrize("url", ["data:text/plain,hi", "blob:https://example.com/x", "about:blank"])
+def test_internal_guard_falls_back_for_non_http_schemes(url: str) -> None:
+    assert _route_verdict(_internal_handler(), _fake_routed_request(url)) == "fallback"
+
+
+def test_internal_guard_fails_closed_on_unresolvable_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_RESOLVER, lambda _h: [])
+
+    assert _route_verdict(_internal_handler(), _fake_routed_request("http://nx.test/")) == "abort"
+
+
+def test_internal_guard_fails_closed_on_hostless_url() -> None:
+    assert _route_verdict(_internal_handler(), _fake_routed_request("http:///x")) == "abort"
+
+
+def test_internal_guard_fails_closed_when_the_verdict_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(_h: str) -> list[str]:
+        raise RuntimeError("resolver blew up")
+
+    monkeypatch.setattr(_RESOLVER, boom)
+
+    assert _route_verdict(_internal_handler(), _fake_routed_request("http://x.test/")) == "abort"
+
+
+@pytest.mark.parametrize(
+    "req",
+    [
+        _fake_routed_request("http://127.0.0.1/", navigation=True, frame="child"),
+        _fake_routed_request("http://127.0.0.1/", navigation=True),
+        _fake_routed_request("http://169.254.169.254/", method="POST"),
+    ],
+    ids=["iframe", "top-level-navigation", "post"],
+)
+def test_internal_guard_aborts_every_request_kind(req: MagicMock) -> None:
+    assert _route_verdict(_internal_handler(), req) == "abort"
+
+
+def test_internal_guard_resolves_once_per_host_and_port_per_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Rebinding is open on the browser tier anyway (Chromium resolves on its own), so the
+    # cache weakens nothing; it keeps N subresources from N blocking resolutions.
+    answers = iter([["93.184.216.34"], ["10.0.0.5"], ["10.0.0.5"]])
+    calls: list[str] = []
+
+    def resolver(host: str) -> list[str]:
+        calls.append(host)
+        return next(answers)
+
+    monkeypatch.setattr(_RESOLVER, resolver)
+    handler = _internal_handler()
+
+    assert _route_verdict(handler, _fake_routed_request("http://Rebind.test/a")) == "fallback"
+    assert _route_verdict(handler, _fake_routed_request("http://rebind.test:80/b")) == "fallback"
+    assert calls == ["rebind.test"]
+    # another port is another key; a deny verdict is cached too
+    assert _route_verdict(handler, _fake_routed_request("http://rebind.test:8080/")) == "abort"
+    assert _route_verdict(handler, _fake_routed_request("http://rebind.test:8080/x")) == "abort"
+    assert calls == ["rebind.test", "rebind.test"]
+    # a fresh context starts with an empty cache
+    assert _route_verdict(_internal_handler(), _fake_routed_request("http://rebind.test/")) == (
+        "abort"
+    )
+    assert len(calls) == 3
+
+
+def test_internal_guard_fails_closed_when_the_guard_import_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    monkeypatch.setitem(sys.modules, "polyfetch_scrape.utils._ssrf", None)
+
+    assert _route_verdict(_internal_handler(), _fake_routed_request("http://x.test/")) == "abort"
+
+
+def test_both_guards_fall_back_so_the_chain_continues_and_either_abort_wins() -> None:
+    # Calls each handler on its own: this pins the per-handler contract (fallback, never
+    # continue_), not the live chain. The chain order rests on Patchright's route()
+    # inserting at index 0 (_impl/_browser_context.py:396) and on fallback() reporting
+    # not-handled (_impl/_network.py:512), so the next handler runs.
+    context = MagicMock(spec=pw_sync.BrowserContext)
+    opts = RenderOptions(read_only=True, block_internal=True)
+    patchright_backend.attach_read_only_guard(context, _START, opts)
+    patchright_backend.attach_internal_guard(context, opts)
+    assert context.route.call_count == 2
+    handlers = [c.args[1] for c in context.route.call_args_list]
+
+    def run(req: MagicMock) -> list[str]:
+        out = []
+        for handler in handlers:
+            route = MagicMock(spec=pw_sync.Route)
+            handler(route, req)
+            route.continue_.assert_not_called()
+            out.append("abort" if route.abort.called else "fallback")
+        return out
+
+    assert run(_fake_routed_request("https://cdn.example.net/a.js")) == ["fallback", "fallback"]
+    # read_only aborts a write to a public host; the internal guard falls back on it
+    assert run(_fake_routed_request("https://cdn.example.net/x", method="POST")) == [
+        "abort",
+        "fallback",
+    ]
+    # the internal guard aborts a GET read_only allows
+    assert run(_fake_routed_request("http://127.0.0.1/")) == ["fallback", "abort"]
+
+
+def test_block_internal_blocks_service_workers() -> None:
+    pw = MagicMock()
+    pw.devices = {}
+
+    kwargs = patchright_backend.context_kwargs(pw, RenderOptions(block_internal=True))
+
+    assert kwargs == {"service_workers": "block"}
+
+
+def test_fetch_attempt_installs_internal_guard_before_the_page_opens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page, _response = _make_pw_chain(monkeypatch)
+    context = page._test_browser.new_context.return_value
+
+    patchright_backend.attempt(
+        method="GET",
+        url=_START,
+        headers=None,
+        timeout=5.0,
+        policy=RetryPolicy(max_attempts=1),
+        render=RenderOptions(block_internal=True),
     )
 
     names = [c[0] for c in context.mock_calls]

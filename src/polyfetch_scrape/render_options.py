@@ -152,9 +152,28 @@ class RenderOptions:
       API write) is aborted, and so is a top-level navigation outside the start URL's scope
       (another scheme, host or port, or a path outside the start path's prefix; no start
       path scopes the whole host). GETs for subresources and iframes continue. Service
-      workers are blocked, so the route sees every http(s) request. Not covered: a redirect the
+      workers are blocked, so their requests do not bypass the route. Not covered: a redirect the
       browser follows after an allowed request, and WebSocket traffic. A guard, not a
       sandbox: the page's scripts still run. Off by default.
+    - ``block_internal``: abort every http(s) request of the context whose host is an
+      internal address (#240 part b), so a page cannot make the browser reach loopback,
+      link-local or cloud-metadata (169.254.169.254, 100.100.100.200), private or
+      otherwise non-global addresses (IPv4-mapped IPv6 included). Each request URL is
+      resolved through the shared SSRF guard; an unresolvable or hostless URL, or a guard
+      error, aborts too (fail closed). The verdict is cached per host and effective port for the
+      context's lifetime (rebinding is open anyway). Service workers are blocked so their
+      requests do not bypass the route. Composes with ``read_only``. No-op on the
+      httpx/curl_cffi tiers. Not covered, so it is a guard and not a sandbox: DNS rebinding
+      (the guard resolves, then Chromium resolves again); redirect hops after the first URL
+      (a route handler sees only that URL, so a public host answering 30x to an internal
+      address gets past); WebSocket and WebRTC traffic; shared workers, which are never
+      intercepted (the driver detaches non-page, non-service-worker targets; verified in
+      patchright 1.64.4 ``coreBundle.js`` ~42070-42105); some paused requests the driver
+      continues without any route (no frame or no networkId, ``coreBundle.js`` ~39297 and
+      ~39372; trigger, e.g. keepalive or beacon requests from a removed iframe, is
+      inferred); ``<link rel=preconnect>`` to an internal host, which may open a TCP
+      connection without any routed request (inferred); and requests the guard misses are
+      still sent. A pinning CONNECT proxy is the full fix. Off by default.
     """
 
     wait_until: WaitUntil = "domcontentloaded"
@@ -182,3 +201,4 @@ class RenderOptions:
     extra_http_headers: Mapping[str, str] | None = None
     capture_network: bool = False
     read_only: bool = False
+    block_internal: bool = False

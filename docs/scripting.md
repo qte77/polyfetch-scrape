@@ -431,6 +431,25 @@ after an allowed request isn't re-checked, and WebSocket traffic isn't routed. S
 [`docs/api-reference.md`](api-reference.md) (`read_only`). Typing is your choice: the
 guard stops a POST submit, not what a GET form carries in its query string.
 
+To also keep the page from making the browser reach loopback, link-local, cloud-metadata
+(169.254.169.254) or private addresses, add `block_internal=True` (#240 part b). It aborts
+every http(s) request to an internal host, fails closed on an unresolvable one, and composes
+with `read_only`:
+
+```python
+with render_session(url, read_only=True, block_internal=True) as s:
+    s.shot("landing")
+```
+
+Still open: DNS rebinding (the guard resolves, then Chromium resolves again); redirect hops
+after the first URL (a public host answering 30x to an internal address gets past); WebSocket
+and WebRTC traffic; shared workers (never intercepted); some requests the driver continues
+without any route, e.g. keepalive or beacon requests from a removed iframe (inferred); and
+`<link rel=preconnect>` to an internal host (inferred). A pinning CONNECT proxy is the only
+full fix. Your own `s.page.route(...)` handler runs before the context routes, so if it calls
+`continue_()` it skips both guards: call `fallback()` instead. Scope: [`docs/api-reference.md`](api-reference.md)
+(`block_internal`).
+
 ## Framework-controlled inputs — type, don't fill
 
 `s.fill()` (and the `fill` action verb) sets the DOM value directly. On a **controlled
