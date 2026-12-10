@@ -46,7 +46,7 @@ from polyfetch_scrape.render_options import (
 
 
 class RenderSession:
-    """A managed Patchright session for an interactive multi-step flow: ``render_session(url)``.
+    """A managed Patchright session for an interactive multi-step flow (``render_session(url)``).
 
     A live ``Page`` with act→assert→act methods. Console + network-failure capture is
     always on (``console_errors`` / ``network_failures``); ``shot(name)`` collects named PNG

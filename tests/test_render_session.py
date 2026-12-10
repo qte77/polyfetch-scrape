@@ -10,8 +10,8 @@ from patchright import sync_api as pw_sync
 from polyfetch_scrape.errors import FetchError
 from polyfetch_scrape.render_session import RenderSession, render_session
 
-# The exported render_session function shadows the submodule attribute, so grab the
-# real module object from sys.modules to patch its sync_playwright.
+# The exported render_session name (the RenderSession alias) shadows the submodule
+# attribute, so grab the real module object from sys.modules to patch its sync_playwright.
 _RS_MOD = sys.modules["polyfetch_scrape.render_session"]
 
 _IPHONE_13_DEVICE: dict[str, Any] = {
