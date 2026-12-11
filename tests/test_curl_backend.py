@@ -469,7 +469,7 @@ def test_curl_backend_pin_resolve_uses_the_urls_own_port_when_explicit(
     assert session_kwargs["curl_options"] == {CurlOpt.RESOLVE: ["public.test:8080:93.184.216.34"]}
 
 
-def test_curl_backend_unpinned_path_omits_resolve_and_redirect_kwargs(
+def test_curl_backend_unpinned_path_omits_resolve_but_never_follows_redirects(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = _fake_response(status=200, body=b"ok")
@@ -487,7 +487,8 @@ def test_curl_backend_unpinned_path_omits_resolve_and_redirect_kwargs(
     assert "curl_options" not in session_kwargs
     assert "trust_env" not in session_kwargs
     request_kwargs = session_cls.return_value.request.call_args.kwargs
-    assert "allow_redirects" not in request_kwargs
+    # #357: both HTTP tiers return a 3xx unfollowed, pinned or not.
+    assert request_kwargs["allow_redirects"] is False
 
 
 def test_curl_backend_resolve_entry_brackets_an_ipv6_pinned_address(

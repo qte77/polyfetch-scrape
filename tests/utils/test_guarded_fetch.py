@@ -143,9 +143,8 @@ def test_guarded_fetch_internal_seed_skips_the_resolver(monkeypatch: pytest.Monk
 def test_guarded_fetch_fails_closed_when_the_derived_host_is_unresolvable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Unpinned, curl_cffi's own allow_redirects=True default would auto-follow
-    # a redirect chain with nothing checking where it landed — regressing on
-    # the pre-#240 check-then-fetch-then-check_redirect behaviour.
+    # Unpinned, the client would resolve the name again at connect time, with
+    # nothing checking the address it got (the DNS-rebinding gap pinning closes).
     monkeypatch.setattr(_RESOLVER, lambda _h: [])  # unresolvable
 
     def _fetch_stub(url: str, **_kwargs: object) -> Response:
