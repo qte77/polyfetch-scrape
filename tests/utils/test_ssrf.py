@@ -15,6 +15,7 @@ Two seams are monkeypatched here, never the real network:
   ``_resolve`` itself.
 """
 
+import ipaddress
 import socket
 from collections.abc import Mapping, Sequence
 
@@ -454,3 +455,56 @@ def test_unchanged_url_is_not_rechecked(monkeypatch: pytest.MonkeyPatch) -> None
     _never_resolve(monkeypatch)
 
     check_redirect("https://public.test/", _resp("https://public.test/"), seed_is_internal=False)
+
+
+@pytest.mark.parametrize(
+    "literal",
+    [
+        "2002:7f00:1::",  # 6to4 wrapping 127.0.0.1
+        "2002:a9fe:a9fe::",  # 6to4 wrapping 169.254.169.254
+        "2002:5db8:d822::",  # 6to4 wrapping public 93.184.216.34: the whole 2002::/16 is non-global
+        "2001:0:5db8:d822::80ff:fffe",  # Teredo, client 127.0.0.1 (bits inverted)
+        "2001:0:4136:e378:8000:63bf:3fff:fdd2",  # Teredo, RFC 4380 example
+    ],
+)
+def test_literal_6to4_and_teredo_blocked_without_any_resolution(
+    monkeypatch: pytest.MonkeyPatch, literal: str
+) -> None:
+    # The stdlib counts 2002::/16 and 2001::/23 (holding Teredo 2001::/32) as non-global
+    # on every supported Python, so these are blocked whatever IPv4 they carry.
+    _never_resolve(monkeypatch)
+
+    with pytest.raises(ValueError, match="SSRF"):
+        check_ssrf(f"http://[{literal}]/", seed_is_internal=False)
+
+
+@pytest.mark.parametrize("literal", ["2003::1", "2001:200::1"])
+def test_literal_neighbours_of_6to4_and_teredo_allowed(
+    monkeypatch: pytest.MonkeyPatch, literal: str
+) -> None:
+    # Controls just outside 2002::/16 and 2001::/23: the guard is not blocking all of 2000::/3.
+    _never_resolve(monkeypatch)
+
+    check_ssrf(f"http://[{literal}]/", seed_is_internal=False)  # must not raise
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "[2002:a9fe:a9fe::]",  # 6to4
+        "[64:ff9b:1::7f00:1]",  # NAT64 local-use (RFC 8215)
+        "[3fff::1]",  # documentation (RFC 9637)
+        "192.0.0.8",  # IETF protocol assignments, outside the old 192.0.0.0/29
+    ],
+)
+def test_ranges_global_on_older_python_are_internal_on_any_python(
+    monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    # CPython 3.11.9's tables call these global (#362). Make the interpreter call
+    # every address global: the guard must still block them.
+    monkeypatch.setattr(ipaddress.IPv4Address, "is_global", property(lambda _self: True))
+    monkeypatch.setattr(ipaddress.IPv6Address, "is_global", property(lambda _self: True))
+    _never_resolve(monkeypatch)
+
+    with pytest.raises(ValueError, match="SSRF"):
+        check_ssrf(f"http://{host}/", seed_is_internal=False)
