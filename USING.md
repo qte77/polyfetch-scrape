@@ -101,7 +101,7 @@ with render_session(url) as s:
 | `polyfetch fetch <url> --output FILE` | save a 2xx body to `FILE` instead of printing it (streamed on httpx/curl_cffi, the rendered page on patchright); exit `1` and no partial file on any failure |
 | `polyfetch bulk <file> [--workers N]` | one URL per line (`#`/blank skipped) → JSON-lines |
 | `polyfetch discover <url> [--json]` | structured entrypoints (sitemaps/feeds/`llms.txt`/JSON-LD `@type`s) → JSON |
-| `polyfetch doctor [--fix] [--headed]` | check the browser-tier Chromium is installed (exit non-zero if missing); `--fix` installs it. `--headed` probes a headed launch instead, to verify a display (e.g. `xvfb-run -a`) actually works. Handy when borrowing this venv — the Chromium cache can get wiped |
+| `polyfetch doctor [--fix] [--headed]` | check the browser-tier Chromium is installed (exit non-zero if missing); `--fix` installs it. `--headed` probes a headed launch instead, to verify a display (e.g. `xvfb-run -a`) actually works; with no display it says so instead of reporting the browser missing. Handy when borrowing this venv — the Chromium cache can get wiped |
 | `polyfetch takeover <url> --save-state FILE [--wait-for-function JS] [--timeout 300]` | open a **headed** window so a person can pass a bot check, then save the session's cookies + localStorage to `FILE` for `fetch --storage-state`. Needs a display the person can see; waits for Enter, or for `JS` to turn truthy. Exits `1` and saves nothing if the launch, the wait or the browser fails |
 | `polyfetch devices` | list the device presets usable with `fetch --device`, one per line |
 | `polyfetch --help` / `polyfetch --version` | discover the surface / print version |
