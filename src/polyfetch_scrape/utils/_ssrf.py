@@ -49,18 +49,17 @@ Two limits are deliberate, not oversights:
   :func:`guarded_fetch` is the one exception: it *fails closed* instead, because
   "nothing to pin" there would otherwise mean an unpinned fetch with no guard
   on where a followed redirect lands (see its own docstring).
-- **`check_redirect` is preventive on `httpx`, post-hoc on `curl_cffi` and the
-  browser tier — unless the caller goes through :func:`guarded_fetch`.**
-  `httpx` does not follow redirects itself, so the unfollowed ``Location`` is
-  checked *before* any connection is made. `curl_cffi` (``allow_redirects``
-  defaults to ``True``) and Patchright (``page.goto`` always follows) have
-  already connected to the redirect target by the time this check runs on the
-  landed response — it still stops the response body from reaching the
-  caller/detectors, but it does not prevent that one request. The three call
+- **`check_redirect` is preventive on `httpx` and `curl_cffi`, post-hoc on the
+  browser tier.** Neither HTTP tier follows redirects (curl_cffi is passed
+  ``allow_redirects=False`` since #357), so the unfollowed ``Location`` is
+  checked *before* any connection is made. Patchright (``page.goto`` always
+  follows) has already connected to the redirect target by the time this check
+  runs on the landed response — it still stops the response body from reaching
+  the caller/detectors, but it does not prevent that one request. The three call
   sites capped at ``max_tier="curl_cffi"`` (``utils.sitemap``,
-  ``utils.discovery``) now go through :func:`guarded_fetch` instead, which
-  re-checks and pins *before every hop*, so the connect itself is prevented on
-  both tiers it drives, not just httpx. Patchright has no equivalent per-hop
+  ``utils.discovery``) go through :func:`guarded_fetch`, which also re-checks
+  and pins the address *before every hop*, closing the DNS-rebinding gap
+  between check and connect. Patchright has no equivalent per-hop
   pin (closest primitive, ``--host-resolver-rules``, is launch-time-static) so
   it stays post-hoc — see ``contrib/easter_hunt/orchestrator.py``'s docstring.
   The opt-in ``RenderOptions(block_internal=True)`` route guard (#240 part b) adds
@@ -237,9 +236,8 @@ def guarded_fetch(
     address :func:`resolve_pinned` cannot verify (a hostless URL, or a hostname that
     does not resolve — both normally fail-open for :func:`check_ssrf`'s own direct
     callers) raises ``FetchError`` here instead of falling through to an unpinned
-    fetch: unpinned, curl_cffi's own ``allow_redirects=True`` session default would
-    auto-follow a redirect chain with nothing checking where it landed, regressing on
-    the pre-#240 check-then-fetch-then-``check_redirect`` behaviour this replaces. An
+    fetch: unpinned, the client would resolve the name again at connect time, with
+    nothing checking the address it got (the DNS-rebinding gap pinning closes). An
     internal seed keeps today's unpinned fail-open behaviour unchanged (see the
     module docstring's escalation-only model) — ``check_ssrf``/``resolve_pinned``
     themselves are unaffected either way.

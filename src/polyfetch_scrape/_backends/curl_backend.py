@@ -118,9 +118,10 @@ def _attempt_once(
     stream_to: Path | None = None,
 ) -> _Attempt:
     # allow_redirects IS a .request() parameter (unlike curl_options, see
-    # _session_kwargs) — False returns the raw 3xx for manual hop-by-hop following
-    # instead of libcurl auto-following onto an unchecked address.
-    request_kwargs: dict[str, Any] = {"allow_redirects": False} if pinned_ip is not None else {}
+    # _session_kwargs). False on every path (#357): the raw 3xx comes back with
+    # redirect_to, as on the httpx tier, instead of libcurl auto-following onto an
+    # unchecked address (or a sign-in page saved as the requested document).
+    request_kwargs: dict[str, Any] = {"allow_redirects": False}
     deadline = 0.0
     if stream_to is not None:
         request_kwargs["stream"] = True
@@ -260,9 +261,9 @@ def _session_kwargs(url: str, pinned_ip: str | None, pinned_host: str | None) ->
       ``pinned_host:port`` with ``pinned_ip`` for this session's lifetime. The URL
       itself is unchanged: curl resolves the given host internally via this override,
       so Host/SNI/cert verification are unaffected (they already use the URL's own
-      host). ``allow_redirects=False`` (a ``.request()``-level kwarg; see
-      ``_attempt_once``) returns the raw 3xx for manual hop-by-hop following instead
-      of libcurl auto-following onto an unchecked address.
+      host). ``allow_redirects=False``, which ``_attempt_once`` passes on every path
+      (#357), returns the raw 3xx for manual hop-by-hop following instead of libcurl
+      auto-following onto an unchecked address.
     - ``trust_env=False`` disables curl's own ``http_proxy``/``https_proxy``
       environment lookup for this session. A pin that still honours a configured
       proxy is no pin at all — the connection would go to the proxy, not the

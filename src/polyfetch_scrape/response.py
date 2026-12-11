@@ -45,7 +45,8 @@ class Response:
     screenshots: dict[str, bytes] = field(default_factory=dict[str, bytes])
     # The Location target of ANY unfollowed 3xx (301/302/303/307/308), so a caller can follow
     # a temporary redirect itself; None otherwise. httpx never follows redirects, so this is
-    # how its 302 stays recoverable (#260). A superset of permanent_redirect_to.
+    # how its 302 stays recoverable (#260); curl_cffi does not follow either (#357). A superset
+    # of permanent_redirect_to.
     redirect_to: str | None = None
     # fetch(stream_to=Path) (#261): the body went to this file instead of memory, so ``body``
     # is b"". Set only after a complete, non-empty 2xx was moved onto the path; None otherwise.
