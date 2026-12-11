@@ -30,7 +30,8 @@ stays explicit alongside the allowlist). Checking named flags individually
 ``100.64.0.0/10``) — none of those flags cover it, only ``is_global`` does —
 and that range hosts real cloud instance-metadata endpoints (e.g. Alibaba
 Cloud's ``100.100.100.200``). A literal internal IP — IPv4, IPv6, or an
-IPv4-mapped IPv6 literal such as ``::ffff:127.0.0.1`` — is rejected outright; a
+IPv4-mapped IPv6 literal such as ``::ffff:127.0.0.1`` or a NAT64 one such as
+``64:ff9b::7f00:1`` (judged by its embedded IPv4) — is rejected outright; a
 *hostname* is resolved and **every** address it maps to (A and AAAA) must be
 external.
 
@@ -347,15 +348,25 @@ def _parse_ip(value: str) -> _IPAddress | None:
         return None
 
 
+_NAT64_WKP = ipaddress.IPv6Network("64:ff9b::/96")
+
+
 def _unmap(addr: _IPAddress) -> _IPAddress:
-    """The embedded IPv4 address of an IPv4-mapped IPv6 literal, else ``addr`` unchanged.
+    """The embedded IPv4 address of an IPv4-mapped or NAT64 IPv6 address, else ``addr``.
 
     Checked explicitly, independent of any given Python version's own
     classification of the ``::ffff:a.b.c.d`` form, so the internal/external
     verdict for an IPv4-mapped address never depends on interpreter version.
+
+    The NAT64 well-known prefix ``64:ff9b::/96`` (RFC 6052) counts as global to
+    :mod:`ipaddress`, but a NAT64 gateway forwards it to the IPv4 address in its
+    low 32 bits, so that IPv4 address is what gets classified (#352).
     """
-    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
-        return addr.ipv4_mapped
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None:
+            return addr.ipv4_mapped
+        if addr in _NAT64_WKP:
+            return ipaddress.IPv4Address(int(addr) & 0xFFFFFFFF)
     return addr
 
 
