@@ -272,6 +272,13 @@ recording of **the session**, not the file the page actually serves. To get at t
 fetch the page on the patchright tier, extract its candidate media URL(s) from the rendered DOM,
 download with `--show-body`, then ask `ffprobe`/`ffmpeg` what's in it.
 
+**Try [yt-dlp](https://github.com/yt-dlp/yt-dlp) first.** Its generic extractor already reads the
+common static forms (a `<video>`/`<source>` tag, `og:video`, a JSON-LD `VideoObject`) and many
+sites have a dedicated extractor. `uvx yt-dlp -O url "<page-url>"` prints the media URL without
+downloading; drop `-O url` to download. yt-dlp is not a polyfetch dependency; `uvx` runs it on
+demand. Use the steps below when yt-dlp's own request is blocked and a polyfetch tier gets
+through, or when the player uses a `blob:` source (see the HAR step).
+
 ```bash
 polyfetch fetch <page-url> --tier patchright --wait-until networkidle --show-body > page.html
 ```
@@ -319,6 +326,19 @@ with open("page.html", encoding="utf-8") as f:
     finder.feed(f.read())
 print(finder.candidates)  # may contain duplicates/relative paths — resolve against the page URL
 ```
+
+When the `<video>` src is a `blob:` URL, the player streams through Media Source Extensions and
+the rendered DOM holds no usable address. The manifest then appears only as a network request, so
+record a HAR and filter it:
+
+```bash
+polyfetch fetch <page-url> --tier patchright --wait-until networkidle --har-out page.har
+jq -r '.log.entries[].request.url | select(test("\\.(m3u8|mpd)([?#]|$)"))' page.har
+```
+
+Hand the URL it prints to `ffmpeg` (below) or `yt-dlp`. Keep its query string, since signed
+manifest URLs need it. The HAR holds every request and response header, cookies included, so
+treat it as a secret.
 
 A plain file (MP4, WebM) downloads the same way as any other binary response:
 
@@ -378,7 +398,11 @@ ffmpeg -i video.mp4 -vf "fps=1/5,scale=960:-1" -frames:v 20 frame_%03d.png
 track): the `<video>`/`<source>`/`og:video`/`data-*` extraction above found the same URL from all
 three forms; `--show-body` downloaded the file byte-identical to the source; `ffprobe` correctly
 reported a single `video` stream and no `audio` stream; the capped/scaled `ffmpeg` frame command
-produced exactly the requested frame count.
+produced exactly the requested frame count. The HAR step was checked on 2026-12-11 (patchright
+1.64.4) against a local page whose `<video>` got a `blob:` src while its script fetched a signed
+`.m3u8`: the saved HTML held only the `blob:` URL, and the `jq` filter printed the manifest URL
+with its query string. The same day, `uvx yt-dlp -O url` (yt-dlp 2026.12.06) printed the `<source>`
+URL of a local static page through its generic extractor.
 
 ## Accessibility snapshot
 
