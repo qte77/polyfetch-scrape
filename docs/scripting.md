@@ -245,7 +245,8 @@ trace (e.g. `navigationStart`), never against wall-clock time.
 - `performance.getEntriesByType("navigation")` **is** reachable via `page.evaluate()` and
   returns the full Navigation Timing entry (`domContentLoadedEventEnd`, `loadEventEnd`,
   `transferSize`, etc.) — Patchright's isolated-evaluate-world caveat
-  ([`AGENT_LEARNINGS.md`](../AGENT_LEARNINGS.md)) applies to page-script-defined globals, not
+  ([`AGENT_LEARNINGS.md`](../AGENT_LEARNINGS.md)) applies to page-script-defined globals (unless you pass
+  `isolated_context=False`, see [What NOT to do](#what-not-to-do)), not
   to this native DOM API.
 - `performance.getEntriesByType("paint" | "largest-contentful-paint" | "layout-shift")` via
   `page.evaluate()` — including a buffered `PerformanceObserver`, the standard fallback for
