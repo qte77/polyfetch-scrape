@@ -115,10 +115,11 @@ All non-trivial changes add a [scriv](https://scriv.readthedocs.io/) **fragment*
 
 ## Releases and versioning
 
-Two-step release pipeline (GitHub Actions), mirroring the qte77 sibling repos:
+Release pipeline (two GitHub Actions workflows), mirroring the qte77 sibling repos:
 
 1. **Bump** — run the **Bump version** workflow (`workflow_dispatch`; pick major/minor/patch). It bumps `pyproject.toml`, the `uv.lock` self-reference, and the README badge via [`bump-my-version`](https://github.com/callowayproject/bump-my-version), then collects the `changelog.d/` fragments into a dated `CHANGELOG.md` section via [`scriv`](https://scriv.readthedocs.io/), and opens a `chore(release)` PR.
-2. **Tag + release** — **merge that PR with a PAT** (a `GITHUB_TOKEN` push won't re-trigger workflows). The **Tag and Release** workflow then tags `vX.Y.Z` on the merge commit and publishes the GitHub Release from the matching `CHANGELOG.md` section.
+2. **Start its checks** — the PR is opened by the workflow's `GITHUB_TOKEN`, and its first CI runs fail without running a job (seen on #294). Close and reopen the PR from your own account so CI runs for real. The required checks (Test, Lint MD and Links, CodeQL) must pass before it can merge.
+3. **Tag + release** — **merge that PR with a PAT** (a `GITHUB_TOKEN` push won't re-trigger workflows). The **Tag and Release** workflow then tags `vX.Y.Z` on the merge commit and publishes the GitHub Release from the matching `CHANGELOG.md` section.
 
 Per PR, add a changelog fragment (`make changelog_new`) instead of editing `CHANGELOG.md` — the bump collects them into the release section.
 

@@ -1,11 +1,13 @@
 ---
 name: Lint MD and Links
 
+# No push trigger: main only changes through squash-merged PRs, which already
+# ran this. The weekly run catches link rot (the reusable skips markdown lint on schedule).
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    - cron: '53 5 * * 1'  # weekly Monday 05:53 UTC
   workflow_dispatch:
 
 permissions:
