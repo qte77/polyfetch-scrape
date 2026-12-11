@@ -124,7 +124,7 @@ def launch_chromium(pw: Any, opts: RenderOptions) -> Any:
     try:
         return pw.chromium.launch(**_launch_kwargs(opts))
     except PwError as exc:
-        if _is_no_display_error(exc):
+        if is_no_display_error(exc):
             raise FetchError(_NO_DISPLAY_MSG) from exc
         first_line = (str(exc).strip().splitlines() or [repr(exc)])[0]
         raise FetchError(
@@ -140,7 +140,7 @@ _NO_DISPLAY_MSG = (
 )
 
 
-def _is_no_display_error(exc: BaseException) -> bool:
+def is_no_display_error(exc: BaseException) -> bool:
     """True when a launch failed because a headed browser found no X server (#59).
 
     Patchright reports it as a ``TargetClosedError`` whose first line says nothing; the
