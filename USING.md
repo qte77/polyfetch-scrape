@@ -156,13 +156,15 @@ with render_session(url) as s:
 - `har_path` (fetch `--json` only) = filesystem path to the recorded HAR 1.2 file, present **only**
   when `--har-out FILE` recorded one on the patchright tier; absent otherwise. See the security
   note above before sharing this file.
-- `redirect_to` (fetch **and** every `bulk` line) = the `Location` target of **any** unfollowed 3xx (`301`/`302`/`303`/`307`/`308`), so you can follow a temporary redirect yourself; absent otherwise. The httpx tier never follows redirects. `fetch --show-body` on an unfollowed redirect writes nothing to stdout, prints `unfollowed HTTP <status> redirect to <url>` to **stderr**, and exits `1`, instead of an empty body with exit `0` ([#260](https://github.com/qte77/polyfetch-scrape/issues/260)).
+- `redirect_to` (fetch **and** every `bulk` line) = the `Location` target of **any** unfollowed 3xx (`301`/`302`/`303`/`307`/`308`), so you can follow a temporary redirect yourself; absent otherwise. The httpx and curl_cffi tiers never follow redirects; the patchright tier does, as a browser does. `fetch --show-body` on an unfollowed redirect writes nothing to stdout, prints `unfollowed HTTP <status> redirect to <url>` to **stderr**, and exits `1`, instead of an empty body with exit `0` ([#260](https://github.com/qte77/polyfetch-scrape/issues/260)).
 - `error_type: "NotSaved"` and `message` (fetch `--output --json` only) = present, next to the usual summary fields, when the response saved nothing (an unfollowed redirect or a `304`; exit `1`); `message` is the reason also printed to stderr. `NotSaved` is a label, not an exception class: no `FetchError` was raised. Absent when the file was saved.
 - `saved_to`, `saved_size`, `saved_sha256` (fetch `--output` only) = the file the body was saved to, its size in bytes and its SHA-256 hex digest; `bytes` then equals `saved_size`. Absent otherwise.
 - `permanent_redirect_to` (fetch **and** every `bulk` line) = the `Location` target of a **permanent**
-  redirect (301/308), present **only** when the response was one; absent otherwise. polyfetch does not
-  auto-follow redirects (SSRF-safe, transparent), so on a 301 you get `status:301, bytes:0` — read this
-  key and re-fetch the target yourself. Temporary redirects (302/303/307) never set it.
+  redirect (301/308), present **only** when the response was one; absent otherwise. The httpx and
+  curl_cffi tiers do not auto-follow redirects (SSRF-safe, transparent), so on a 301 you get
+  `status:301, bytes:0` — read this key and re-fetch the target yourself. The patchright tier follows
+  redirects like a browser, so its `url` is where the page landed. Temporary redirects (302/303/307)
+  never set it.
 - `jsonld` (fetch `--json --jsonld` only) = the page's parsed `<script type="application/ld+json">`
   blocks, in page order; `[]` when there are none. Malformed blocks and blocks over 256 KB are
   skipped, and at most 32 are returned. `--jsonld` needs `--json`, and is a usage error (exit `2`)
