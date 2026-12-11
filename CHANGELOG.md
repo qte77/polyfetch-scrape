@@ -13,6 +13,215 @@ Per-PR changes are staged as [scriv](https://scriv.readthedocs.io/) fragments in
 
 <!-- scriv-insert-here -->
 
+## [0.12.0] - 2026-12-11
+
+### Added
+
+- `fetch()` gains opt-in `pinned_ip`/`pinned_host` kwargs (httpx and curl_cffi tiers
+  only; raises `FetchError` on the patchright tier, or when only one of the pair is
+  given). `polyfetch_scrape.utils._ssrf.resolve_pinned()` returns the externally-
+  verified address a hostname resolved to, instead of only a pass/raise verdict, and
+  `guarded_fetch()` checks, pins, and connects to that address for every redirect hop
+  before it is fetched — closing the DNS-rebinding TOCTOU and the curl_cffi
+  post-hoc-only redirect check for the three call sites already capped at
+  `max_tier="curl_cffi"` (`utils/sitemap.py`'s `_fetch_and_parse`, `utils/discovery.py`'s
+  `_fetch` and `_fetch_status`). `check_ssrf`/`check_redirect` stay exported and
+  behaviourally unchanged (#240).
+
+- `fetch()` gains opt-in `stream_to=Path` (httpx and curl_cffi tiers): a 2xx body is
+  written to disk in chunks instead of being held in memory, through a temp file in the
+  target's directory that is moved onto the target only after a complete, non-empty
+  transfer, so a failed download never leaves a partial file there. `Response` gains
+  `saved_to`, `saved_size` and `saved_sha256`; `body` is `b""` when streaming. The
+  patchright tier raises `FetchError`; an unfollowed 3xx is returned without saving; error
+  bodies are read only up to the diagnostics excerpt; on the curl_cffi tier a streamed
+  fetch, error bodies included, ends at about `timeout` like a buffered one, through
+  libcurl's whole-transfer timeout plus a between-chunks check (#261). The CLI flag `polyfetch fetch URL --output FILE` (`-o`) uses it: exit 1 and no partial file on any failure, an unfollowed redirect or a 304 included; `--json` reports `saved_to`, `saved_size` and `saved_sha256` (#303).
+
+- `USING.md` "Bot checks and challenges": how to recognise a JavaScript bot check, a combined headed browser-tier recipe, session reuse with `--storage-state`, and the routes left when nothing works, including Wayback Machine traps to avoid until the archive fallback lands (#329).
+
+- `RenderOptions.browser_args` and the repeatable `fetch --browser-arg=FLAG` pass extra Chromium command-line flags through to the patchright-tier launch, unchanged and unvalidated (e.g. `--lang=de`, or `--disable-dev-shm-usage` on a host with a small `/dev/shm`). `fetch()` raises `ValueError` (CLI: usage error) when the tier range excludes patchright, instead of ignoring them (#333).
+
+- `make setup`: the one setup entry point. It checks that `uv` is present, then syncs the dev dependencies; idempotent, non-interactive and without sudo. The polyforge-orchestrator host runs it for this repo on every attach (#318).
+
+- `polyfetch fetch <url> --json --jsonld` adds the page's parsed JSON-LD blocks to the JSON summary as `jsonld`, and `json_ld_blocks(html)` in `polyfetch_scrape.utils.discovery` does the same from Python. Malformed blocks and blocks over 256 KB are skipped, and at most 32 are returned. A `200` page behind an in-page sign-in modal often carries its content there; USING.md now says so (#314).
+
+- `RenderOptions(read_only=True)` and `render_session(..., read_only=True)` survey an untrusted page without changing anything: every request of the browser context is routed, non-GET requests and top-level navigation outside the start URL's scope (another scheme, host or port, or a path outside its prefix) are aborted, and service workers are blocked. A redirect the browser follows after an allowed request and WebSocket traffic are not covered. Recipe in `docs/scripting.md` (#311).
+
+- `polyfetch fetch --archive-fallback` and `utils.archive.fetch_archived`: when every tier fails, read the newest existing Wayback Machine capture of a public page instead (#332). Opt-in; it sends the URL to the Internet Archive, so it refuses query strings, fragments, credentials, `--storage-state`, local names and internal hosts (exit `2`), and never falls back on `401`/`404`/`410`/`451`. `--json` adds `archived_at` and `archive_url` on an archived result, and `archive_error` when the fallback fails too. It reads existing captures only; it does not request new ones (`/save/`) for now.
+
+- `RenderSession.fingerprint_report()` ([#179](https://github.com/qte77/polyfetch-scrape/issues/179)): a diagnostic report of the automation-fingerprint signals a session shows a page (WebGL vendor/renderer, `navigator.webdriver`, user agent, plugin/mime counts, languages, outer window size) plus stable tags for the ones that look automated. Opt-in, read-only, one isolated-world `evaluate`, no spoofing.
+
+- `polyfetch takeover URL --save-state FILE [--wait-for-function JS] [--timeout 300]` opens a headed window for a person to pass a bot check, then saves the session's cookies + localStorage for later `fetch --storage-state` runs. It exits `1` and saves nothing on a failed launch, a wait timeout, a closed browser, or end of input (#59).
+
+- A `Dockerfile` with a `polyfetch` target (locked deps, patchright Chromium, Xvfb, non-root user, `polyfetch` entrypoint) and a separate `camoufox` target that is not part of the package (#331, #330). `make docker_build` and `make docker_smoke`, a `docker.yml` workflow that builds and smoke-tests the image, plus a `docker-camoufox.yml` that builds the camoufox image only when the Dockerfile changes; neither pushes, and a dependabot `docker` entry. The image was written without a local Docker daemon, so CI is its first build. The Camoufox licence review is in `docs/scraping-landscape.md`.
+
+### Changed
+
+- Documented the scope of the patchright crash retry (#183): it covers relaunching the
+  browser between attempts, not the browser's first launch, which still raises the raw
+  Patchright error on failure. A test now pins that `context.close()` raising on a dead
+  connection is retried like any other whole-browser death.
+
+- Claude Code `.claude/settings.json` sets `BASH_MAX_OUTPUT_LENGTH` to `15000` and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` to `50` ([env vars](https://code.claude.com/docs/en/env-vars)); `.claude/scripts/statusline.sh` is refreshed from claude-code-plugins 60388b9e: it shows context used and the autocompact point, and guards non-numeric input
+
+- `fetch --output FILE --json` on an unfollowed redirect or a `304` keeps its summary
+  fields and now adds `"error_type": "NotSaved"` and a `"message"` with the reason also
+  printed to stderr (exit `1`, as before).
+
+- `.claude/settings.json` sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW` to `200000` instead of `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` `50`: the percentage applies to the auto-compact window, so with a 200K window set at user level the pair compacted at about 100K ([env vars](https://code.claude.com/docs/en/env-vars)).
+
+- USING.md and the docs that point to it now recommend `uv run --project <polyfetch>` instead of `uv run --directory <polyfetch>`. `--directory` makes the clone the working directory, so a relative path such as `-o page.html` was written into the clone; with `--project`, relative paths resolve against the caller's directory ([#327](https://github.com/qte77/polyfetch-scrape/issues/327)).
+
+- `fetch(stream_to=...)` and `polyfetch fetch --output FILE` now work on the patchright tier, including when the chain escalates to it. The browser has no body stream, so the rendered page is written once the render is done, with the same guarantee: no partial file on any failure, and `saved_to`/`saved_size`/`saved_sha256` on success. Before, they raised `FetchError`. This makes `xvfb-run -a polyfetch fetch <url> --headed --output page.html --json` safe: `xvfb-run` merges stderr into stdout, so `--show-body > FILE` could write an error into the "page" ([#313](https://github.com/qte77/polyfetch-scrape/issues/313)).
+
+- `discover`'s `json_ld_types` now come from the same bounded parse, so on a pathological page the types of a block past the 32nd, or of an oversized or too deeply nested block, are no longer reported. A too deeply nested block no longer raises (#314).
+
+- The `read_only` route handler now calls `route.fallback()` instead of `route.continue_()`
+  so it chains with the new `block_internal` guard.
+
+- The curl_cffi tier no longer follows redirects. Like the httpx tier, it returns the 3xx
+  with `redirect_to` (and `permanent_redirect_to` on a 301/308), as USING.md already said.
+  Before, it followed them, so a page that redirects to a sign-in page came back as
+  `status 200` on that page, and `fetch -o` saved it as if it were the requested document.
+  If you relied on the old behaviour, follow `redirect_to` yourself. The patchright tier
+  still follows redirects, as a browser does (#357).
+
+- CI: the Test and Lint MD and Links workflows no longer run on every push to `main`, since every change reaches `main` as a squash-merged PR that already ran them. Each now runs weekly instead, which keeps the badges, the uv cache, the dependency audit and the link check current. CodeQL still runs on push. CONTRIBUTING's release steps now say how to start the bump PR's checks, which wait for approval.
+
+### Removed
+
+- `.devcontainer/`: the polyforge-orchestrator host now sets this repo up with `make setup`. A Codespace opened on this repo directly gets GitHub's default image and runs no setup, so run `make setup` yourself; the `GH_TOKEN`=`GH_PAT` alias the devcontainer set is not carried over (#318).
+
+### Fixed
+
+- The patchright tier no longer lets a crashed render target escape `fetch()` as a raw
+  `patchright._impl._errors.Error` ("Target crashed" / "Page crashed"), breaking the
+  library's typed-error contract. `_run_page` now detects a crash by the error message (a
+  real crash, confirmed locally, surfaces to normal page calls as a plain `Error`, not a
+  distinct type; detection is by message, not event) and treats it as a retryable failed
+  attempt inside the existing `RetryPolicy` loop, the same as a navigation timeout; each
+  attempt already gets a fresh context, so a crashed page is simply discarded on retry. A
+  crash surfacing while the page is being re-read during a
+  client-side-redirect recovery (`_read_content`'s second branch) is re-raised unwrapped
+  instead of being buried inside a generic `FetchError`, so it is still recognized and
+  retried. Any other Patchright error is unaffected.
+- A whole-browser-process death (not just one crashed render target) is now covered too:
+  `_attempt_once` raising any `PwError` (e.g. `TargetClosedError`, whose own message never
+  says "crashed") while `browser.is_connected()` is `False` is treated the same way — a
+  crashed renderer alone does not disconnect the browser, so a `PwError` while it is still
+  connected keeps propagating unchanged. The browser is relaunched only in that
+  disconnected case (the old handle is closed best-effort first); if the relaunch itself
+  fails, `fetch()` raises the typed error instead of a raw launch failure. Once every
+  attempt ends this way (crash-phrase match or a disconnected browser), `fetch()` raises
+  the new `BrowserCrashed` (a `FetchError` subclass), chained from the last Patchright
+  error, instead of the raw exception. The disconnected state is captured on the attempt
+  the moment it's observed, not re-checked afterward — `Browser.close()` itself flips
+  `is_connected()` to `False`, and `attempt()`'s own cleanup always calls it, so re-checking
+  after the retry loop exits would misreport every exhausted attempt (e.g. a persistent
+  5xx) as a crash (#183).
+
+- `fetch(stream_to=...)` flushes the temp file to disk (`fsync`) before moving it onto the
+  target, and reports a failure to remove the temp file as a `FetchError` like any other
+  disk error, unless another error is already being raised: a failed temp-file removal then
+  leaves that error as it is (a transport error stays retryable, an interrupt stays an
+  interrupt). A failed close of the temp file can still replace it, as before. A symlinked target is replaced by a regular file, its referent untouched
+  (documented).
+- A streamed curl_cffi fetch with `timeout=0` now means no whole-transfer limit, as a
+  buffered one does, instead of a 1 ms libcurl timeout. A negative `timeout` still fails on
+  both.
+
+- `utils.robots.is_allowed` now uses its own RFC 9309 matcher instead of the stdlib `urllib.robotparser`, whose answer depends on the Python version. On Python 3.12 the stdlib treated `*` and `$` as literal text and returned the first matching rule, so it allowed paths that robots.txt disallows (for example `Disallow: /*.pdf$`, or `Disallow: /docs/secret` after `Allow: /docs/`). The matcher supports `*`, a trailing `$`, longest match with Allow winning ties, combined groups per agent, and percent-normalised paths plus query, with the same result on Python 3.11 to 3.14. User-agent groups now match the caller's product token exactly (case-insensitive), as RFC 9309 specifies; the stdlib also matched a group whose name was a substring of it. The product token is the leading run of letters, `_` and `-`, so `BadBot/1.0` and `BadBot 1.0` both match `User-agent: BadBot`. Wildcard rules match without regex backtracking, so a pathological rule in an untrusted robots.txt cannot stall the check. (#316)
+
+- `fetch --json` on the patchright tier with Chromium missing (e.g. a wiped browser cache) now prints the usual JSON error object (`error_type: "FetchError"`, exit `1`) instead of a traceback. The message names the missing executable and points to `polyfetch doctor --fix` (#312).
+
+- `polyfetch doctor --fix` no longer fails with `ENOENT` when the browser cache path, or a parent of it, is a symlink into a missing directory, as in a devcontainer whose `/tmp` cache was wiped. It creates the symlink's target, says so, and then installs. `doctor` without `--fix` names the dangling symlink and its target (#315).
+
+- `render_session()` with a missing browser now raises `FetchError` naming the missing executable and pointing to `polyfetch doctor --fix`, the same as the fetch tier since #312, instead of Patchright's raw error. Any failure while the session opens (launch, context setup, navigation) now closes the browser and stops the Patchright driver instead of leaving them running.
+
+- A headed launch (`render_session(headless=False)`, `fetch --headed`) with no display now raises a `FetchError` that says a display is needed (`xvfb-run -a` for unattended runs), instead of the misleading "run `polyfetch doctor --fix`" hint (#59).
+
+- `polyfetch doctor --headed` on a host with no display now says the browser is installed
+  but a headed launch needs a display (run under `xvfb-run -a` or set `DISPLAY`), and exits
+  1. Before, it reported the browser as missing and suggested `doctor --fix`, which would
+  reinstall a browser that was already there; `--fix` no longer reinstalls in this case
+  (#353).
+
+### Security
+
+- The `easter_hunt` contrib's `hunt()` is not yet migrated to the pinned
+  `guarded_fetch` — it can still reach the unpinned patchright tier (no per-hop
+  pinning primitive exists there), so an attacker-triggered fingerprint block can
+  escalate it past the pinned tiers. Documented as a residual gap in
+  `contrib/easter_hunt/orchestrator.py`'s module docstring; by owner decision on #240
+  (2026-11-14) it keeps the patchright tier until the browser route guard (scope (b)).
+- `guarded_fetch()` now **fails closed**: for an external seed, a hop whose address
+  `resolve_pinned()` cannot verify (hostless URL, unresolvable host) raises
+  `FetchError` instead of falling through to an unpinned fetch — previously this fell
+  back to an unpinned request, which on curl_cffi meant libcurl's own
+  `allow_redirects=True` default auto-following a redirect chain with nothing
+  checking where it landed. `check_ssrf`/`resolve_pinned` keep their documented
+  fail-open semantics for their own direct callers; an internal seed keeps today's
+  unpinned behaviour. `guarded_fetch()` also keeps a defence-in-depth
+  `check_redirect()` call on the landed response, so a pin bypass is still caught.
+- The curl_cffi tier now verifies, after every pinned request, that curl actually
+  connected to the pinned address (`Response.primary_ip`, normalised through
+  `ipaddress` so an IPv4-mapped IPv6 form matches its plain-IPv4 pin) — refusing with
+  `FetchError` on any mismatch. This is a second layer: the `CurlOpt.RESOLVE` entry
+  itself now brackets an IPv6 pinned address (`host:port:[::1]`, curl.se's documented
+  format) and IDNA-encodes a unicode pinned host to the ASCII form curl resolves. The
+  httpx tier's `Host` header and `sni_hostname` extension are likewise IDNA-encoded.
+- `guarded_fetch()` now converts a hop's host to ASCII/IDNA exactly ONCE, rewriting
+  the URL itself before resolving or pinning it, instead of relying on two
+  independent IDNA conversions (Python's stdlib codec, IDNA2003, vs. libcurl's own,
+  IDNA2008) to land on the same string. The two could disagree, in which case the
+  `CurlOpt.RESOLVE` override silently missed and curl fell back to its own DNS — the
+  request then reached an unchecked address before the post-request `primary_ip`
+  check even ran. `guarded_fetch()` also now refuses, before any resolution or fetch,
+  a netloc containing a userinfo (`@`), backslash, percent-encoding, whitespace, or
+  control character, and refuses an ASCII host that is not a clean IP literal or
+  RFC-1035-shaped hostname — removing the `urlsplit`-vs-curl parser-differential
+  surface at the root rather than enumerating every way the two parsers could
+  disagree. Internal-seed behaviour is unchanged.
+- Fixed: the curl_cffi pin never actually worked. curl_cffi 0.17.0's
+  `Session.request()` has no `curl_options` parameter and no `**kwargs`
+  (`curl_options` is a `Session`-constructor-only parameter) — every pinned curl
+  request raised `TypeError`, silently caught by the broad transport-error handler
+  and surfaced as an ordinary `FetchError`, while the mocked `Session.request` in
+  the test suite accepted the invalid kwarg without complaint. `CurlOpt.RESOLVE` is
+  now built into the `Session(...)` constructor call, one session per `attempt()`
+  (already one per hop); `allow_redirects=False` stays a `.request()`-level kwarg,
+  where curl_cffi does accept it. Both backends' pinned path now also sets
+  `trust_env=False` on the per-pinned-hop session/client — a pin that still honours
+  a configured proxy is no pin at all, since the connection would go to the proxy
+  rather than the verified address (httpx's `trust_env=False` also drops the
+  `SSL_CERT_FILE`/`SSL_CERT_DIR` overrides for that one pinned request, documented at
+  the call site). `_ascii_pin_url` now lowercases the ASCII host explicitly, as
+  defensive hardening (`urlsplit().hostname` already lowercases in this codebase,
+  so this isn't a fix for a reachable mismatch). Tests: the mocked curl `Session` is
+  now `create_autospec`'d so a future signature mismatch fails the test instead of
+  being silently accepted, and two new tests run the real `curl_cffi`/`httpx`
+  backends against a real loopback HTTP server with an RFC 2606 `.invalid` hostname
+  to prove the pin takes effect against the actual libraries, not a mock.
+
+- Opt-in `RenderOptions(block_internal=True)` and `render_session(..., block_internal=True)`
+  abort every http(s) request of the Patchright context whose host is an internal address
+  (loopback, link-local, cloud metadata, private ranges, IPv4-mapped IPv6), via the shared
+  SSRF guard; an unresolvable or hostless URL or a guard error aborts too. Service workers
+  are blocked. `easter-hunt`'s `hunt()` sets it for an external seed. Not closed: DNS
+  rebinding on the browser tier, redirect hops after the first URL, WebSocket and WebRTC,
+  and `hunt()`'s httpx/curl_cffi tiers (part of #240).
+
+- The shared SSRF guard now judges a NAT64 address in the well-known prefix
+  `64:ff9b::/96` (RFC 6052) by the IPv4 address it embeds, so `64:ff9b::a9fe:a9fe`
+  (169.254.169.254) or `64:ff9b::7f00:1` (127.0.0.1) counts as internal. Before, Python's
+  `ipaddress` called these global and they passed. Every check built on the guard follows:
+  the derived-URL checks in `discover`, `fetch_sitemap_urls` and `hunt`, pinned fetches,
+  the browser-tier `block_internal` guard, the internal-seed verdict, and the
+  `--archive-fallback` refusal. It only mattered on hosts behind a NAT64 gateway (#352).
+
+- The SSRF guard now treats 6to4 (`2002::/16`), NAT64 local-use (`64:ff9b:1::/48`), `3fff::/20` and `192.0.0.0/24` as internal on every supported Python. Older CPython releases (3.11.9 and earlier) and some distro builds (Ubuntu's 3.12.3 lacks `3fff::/20`) classify them as global, so on those Pythons the guard let them through. All of `192.0.0.0/24` is blocked, including the anycast `192.0.0.9` and `.10` that the stdlib calls global (#362).
+
 ## [0.11.0] - 2026-11-12
 
 ### Added
