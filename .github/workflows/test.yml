@@ -10,12 +10,18 @@ on:
     - cron: '41 5 * * 1'  # weekly Monday 05:41 UTC
   workflow_dispatch:
 
+# A new push to a PR cancels that PR's older run; scheduled and manual runs are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
 jobs:
   ci:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # Test the oldest supported Python (requires-python) and the newest, so the
     # run no longer depends on whichever python3 the runner image ships.
     strategy:
