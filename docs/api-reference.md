@@ -194,7 +194,7 @@ RenderOptions(
 #     and WebSocket traffic. A guard, not a sandbox: page scripts still run.
 # block_internal=True — abort every http(s) request of the context whose host is internal
 #     (#240 part b): loopback, link-local, cloud metadata (169.254.169.254, 100.100.100.200),
-#     private/non-global ranges, IPv4-mapped IPv6. Each request URL goes through the shared
+#     private/non-global ranges, IPv4-mapped and NAT64 (64:ff9b::/96) IPv6. Each request URL goes through the shared
 #     SSRF guard (`_ssrf.resolve_pinned`); an internal answer among several, an unresolvable
 #     or hostless URL, or a guard error aborts too (fail closed). Public hosts and
 #     data:/blob:/about: pass. Service workers are blocked. Composes with read_only. A no-op

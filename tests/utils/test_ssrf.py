@@ -154,6 +154,11 @@ def test_internal_seed_allows_a_hostname_that_would_otherwise_be_blocked(
         # Alibaba Cloud's instance-metadata endpoint lives in that same CGNAT
         # range — the concrete cloud-metadata SSRF target the old check missed.
         ("alibaba-imds.internal", ["100.100.100.200"]),
+        # NAT64 well-known prefix (RFC 6052, 64:ff9b::/96): is_global is True for
+        # the IPv6 form, but a NAT64 gateway forwards it to the embedded IPv4 (#352).
+        ("nat64-loopback.internal", ["64:ff9b::7f00:1"]),  # 127.0.0.1
+        ("nat64-imds.internal", ["64:ff9b::a9fe:a9fe"]),  # 169.254.169.254
+        ("nat64-rfc1918.internal", ["64:ff9b::a00:5"]),  # 10.0.0.5
     ],
 )
 def test_blocks_derived_hostname_resolving_to_internal_when_seed_external(
@@ -242,6 +247,25 @@ def test_literal_ipv4_mapped_public_allowed_without_any_resolution(
     _never_resolve(monkeypatch)
 
     check_ssrf("http://[::ffff:93.184.216.34]/", seed_is_internal=False)  # must not raise
+
+
+def test_literal_nat64_internal_blocked_without_any_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 64:ff9b::a9fe:a9fe embeds 169.254.169.254; judged by that IPv4 (#352).
+    _never_resolve(monkeypatch)
+
+    with pytest.raises(ValueError, match="SSRF"):
+        check_ssrf("http://[64:ff9b::a9fe:a9fe]/", seed_is_internal=False)
+
+
+def test_literal_nat64_public_allowed_without_any_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 64:ff9b::5db8:d822 embeds the public 93.184.216.34, so it stays external.
+    _never_resolve(monkeypatch)
+
+    check_ssrf("http://[64:ff9b::5db8:d822]/", seed_is_internal=False)  # must not raise
 
 
 @pytest.mark.parametrize(
