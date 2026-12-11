@@ -488,6 +488,13 @@ def test_literal_neighbours_of_6to4_and_teredo_allowed(
     check_ssrf(f"http://[{literal}]/", seed_is_internal=False)  # must not raise
 
 
+def _force_all_global(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make ``ipaddress`` call every address global, as an old table might; no DNS."""
+    monkeypatch.setattr(ipaddress.IPv4Address, "is_global", property(lambda _self: True))
+    monkeypatch.setattr(ipaddress.IPv6Address, "is_global", property(lambda _self: True))
+    _never_resolve(monkeypatch)
+
+
 @pytest.mark.parametrize(
     "host",
     [
@@ -495,6 +502,10 @@ def test_literal_neighbours_of_6to4_and_teredo_allowed(
         "[64:ff9b:1::7f00:1]",  # NAT64 local-use (RFC 8215)
         "[3fff::1]",  # documentation (RFC 9637)
         "192.0.0.8",  # IETF protocol assignments, outside the old 192.0.0.0/29
+        "192.0.0.9",  # anycast the stdlib calls global: blocked on purpose (whole /24)
+        "192.0.0.255",  # top of 192.0.0.0/24
+        "[3fff:fff:ffff::1]",  # top of 3fff::/20
+        "[64:ff9b:1:ffff::1]",  # top of 64:ff9b:1::/48
     ],
 )
 def test_ranges_global_on_older_python_are_internal_on_any_python(
@@ -502,9 +513,17 @@ def test_ranges_global_on_older_python_are_internal_on_any_python(
 ) -> None:
     # CPython 3.11.9's tables call these global (#362). Make the interpreter call
     # every address global: the guard must still block them.
-    monkeypatch.setattr(ipaddress.IPv4Address, "is_global", property(lambda _self: True))
-    monkeypatch.setattr(ipaddress.IPv6Address, "is_global", property(lambda _self: True))
-    _never_resolve(monkeypatch)
+    _force_all_global(monkeypatch)
 
     with pytest.raises(ValueError, match="SSRF"):
         check_ssrf(f"http://{host}/", seed_is_internal=False)
+
+
+@pytest.mark.parametrize("host", ["192.0.1.1", "[3fff:1000::1]", "[64:ff9b:2::1]", "[2003::1]"])
+def test_neighbours_of_the_listed_ranges_stay_external(
+    monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    # Just outside each listed range: the extra list must not over-reach (#362).
+    _force_all_global(monkeypatch)
+
+    check_ssrf(f"http://{host}/", seed_is_internal=False)  # must not raise

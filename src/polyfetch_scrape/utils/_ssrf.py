@@ -24,14 +24,14 @@ When the seed is external, "internal" is an **allowlist**, not a list of named
 ranges: an address is internal unless :attr:`ipaddress.IPv4Address.is_global` /
 :attr:`~ipaddress.IPv6Address.is_global` says it is globally routable, or it is
 multicast (``is_global`` is ``True`` for some multicast ranges, so that check
-stays explicit alongside the allowlist). A few ranges that older CPython patch
-releases still call global (6to4 ``2002::/16`` among them) are listed
-explicitly, so the verdict is the same on every supported Python. Checking named flags individually
-(``is_private``, ``is_loopback``, ``is_link_local``, ``is_unspecified``,
-``is_reserved``) missed **shared/CGNAT address space** (RFC 6598,
-``100.64.0.0/10``) — none of those flags cover it, only ``is_global`` does —
-and that range hosts real cloud instance-metadata endpoints (e.g. Alibaba
-Cloud's ``100.100.100.200``). A literal internal IP — IPv4, IPv6, or an
+stays explicit alongside the allowlist). A few ranges that older CPython
+releases and some distro builds still call global (6to4 ``2002::/16`` among
+them) are listed explicitly, so the verdict is the same on every supported
+Python. Checking named flags individually (``is_private``, ``is_loopback``,
+``is_link_local``, ``is_unspecified``, ``is_reserved``) missed **shared/CGNAT
+address space** (RFC 6598, ``100.64.0.0/10``) — none of those flags cover it,
+only ``is_global`` does — and that range hosts real cloud instance-metadata
+endpoints (e.g. Alibaba Cloud's ``100.100.100.200``). A literal internal IP — IPv4, IPv6, or an
 IPv4-mapped IPv6 literal such as ``::ffff:127.0.0.1`` or a NAT64 one such as
 ``64:ff9b::7f00:1`` (judged by its embedded IPv4) — is rejected outright; a
 *hostname* is resolved and **every** address it maps to (A and AAAA) must be
@@ -370,9 +370,12 @@ def _unmap(addr: _IPAddress) -> _IPAddress:
     return addr
 
 
-# Non-global in current CPython, but global in older patch releases' tables
-# (3.11.9 has neither 2002::/16 nor 64:ff9b:1::/48 nor 3fff::/20, and only
-# 192.0.0.0/29). Listed so the verdict never depends on the patch release (#362).
+# Non-global in current CPython, but global in older releases' tables and some
+# distro builds (3.11.9 has neither 2002::/16 nor 64:ff9b:1::/48 nor 3fff::/20,
+# and only 192.0.0.0/29; Ubuntu's 3.12.3 lacks 3fff::/20). Listed so the verdict
+# never depends on the interpreter build (#362). The whole 192.0.0.0/24 is
+# blocked, including the anycast 192.0.0.9 and .10 the stdlib calls global:
+# deliberate, as neither is a page anyone fetches.
 _NON_GLOBAL_ON_OLDER_PYTHON = (
     ipaddress.IPv6Network("2002::/16"),  # 6to4
     ipaddress.IPv6Network("64:ff9b:1::/48"),  # NAT64 local-use, RFC 8215
