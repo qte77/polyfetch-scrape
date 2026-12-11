@@ -1,11 +1,13 @@
 ---
 name: Test
 
+# No push trigger: main only changes through squash-merged PRs, which already
+# ran this. The weekly run keeps the badge, the uv cache and `make audit` current.
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    - cron: '41 5 * * 1'  # weekly Monday 05:41 UTC
   workflow_dispatch:
 
 permissions:
