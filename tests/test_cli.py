@@ -1014,6 +1014,15 @@ def test_browser_flag_rejects_invalid_choice(monkeypatch: pytest.MonkeyPatch) ->
     assert called is True
 
 
+# What a probe sees when the browser is not installed, and when a headed launch has no
+# X server (the driver's wording, as patchright_backend.is_no_display_error matches it).
+_MISSING = RuntimeError("Executable doesn't exist at /ms-playwright/chromium/chrome")
+_NO_DISPLAY = RuntimeError(
+    "Target page, context or browser has been closed\n"
+    "Looks like you launched a headed browser without having a XServer running."
+)
+
+
 def test_doctor_on_musl_exits_1_without_probing_or_installing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1024,7 +1033,7 @@ def test_doctor_on_musl_exits_1_without_probing_or_installing(
         raise AssertionError("doctor must not touch the browser on musl")
 
     monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: True)
-    monkeypatch.setattr("polyfetch_scrape.cli._chromium_ok", _must_not_run)
+    monkeypatch.setattr("polyfetch_scrape.cli._chromium_launch_error", _must_not_run)
     monkeypatch.setattr("polyfetch_scrape.cli._install_chromium", _must_not_run)
 
     result = runner.invoke(app, ["doctor", "--fix"])
@@ -1036,7 +1045,7 @@ def test_doctor_on_musl_exits_1_without_probing_or_installing(
 
 def test_doctor_ok_exits_0(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
-    monkeypatch.setattr("polyfetch_scrape.cli._chromium_ok", lambda headless=True: True)
+    monkeypatch.setattr("polyfetch_scrape.cli._chromium_launch_error", lambda headless=True: None)
 
     result = runner.invoke(app, ["doctor"])
 
@@ -1046,7 +1055,9 @@ def test_doctor_ok_exits_0(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_doctor_missing_without_fix_exits_1(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
-    monkeypatch.setattr("polyfetch_scrape.cli._chromium_ok", lambda headless=True: False)
+    monkeypatch.setattr(
+        "polyfetch_scrape.cli._chromium_launch_error", lambda headless=True: _MISSING
+    )
 
     result = runner.invoke(app, ["doctor"])
 
@@ -1056,7 +1067,9 @@ def test_doctor_missing_without_fix_exits_1(monkeypatch: pytest.MonkeyPatch) -> 
 
 def test_doctor_fix_installs_and_exits_0(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
-    monkeypatch.setattr("polyfetch_scrape.cli._chromium_ok", lambda headless=True: False)
+    monkeypatch.setattr(
+        "polyfetch_scrape.cli._chromium_launch_error", lambda headless=True: _MISSING
+    )
     monkeypatch.setattr("polyfetch_scrape.cli._install_chromium", lambda: 0)
 
     result = runner.invoke(app, ["doctor", "--fix"])
@@ -1069,12 +1082,12 @@ def test_doctor_default_probes_headless(monkeypatch: pytest.MonkeyPatch) -> None
     """#190: the doctor probe's own launch() is one of the three hardcoded headless sites."""
     seen: dict[str, object] = {}
 
-    def _fake_chromium_ok(headless: bool = True) -> bool:
+    def _fake_launch_error(headless: bool = True) -> Exception | None:
         seen["headless"] = headless
-        return True
+        return None
 
     monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
-    monkeypatch.setattr("polyfetch_scrape.cli._chromium_ok", _fake_chromium_ok)
+    monkeypatch.setattr("polyfetch_scrape.cli._chromium_launch_error", _fake_launch_error)
 
     result = runner.invoke(app, ["doctor"])
 
@@ -1085,12 +1098,12 @@ def test_doctor_default_probes_headless(monkeypatch: pytest.MonkeyPatch) -> None
 def test_doctor_headed_flag_probes_headed(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, object] = {}
 
-    def _fake_chromium_ok(headless: bool = True) -> bool:
+    def _fake_launch_error(headless: bool = True) -> Exception | None:
         seen["headless"] = headless
-        return True
+        return None
 
     monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
-    monkeypatch.setattr("polyfetch_scrape.cli._chromium_ok", _fake_chromium_ok)
+    monkeypatch.setattr("polyfetch_scrape.cli._chromium_launch_error", _fake_launch_error)
 
     result = runner.invoke(app, ["doctor", "--headed"])
 
@@ -1100,13 +1113,39 @@ def test_doctor_headed_flag_probes_headed(monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_doctor_fix_install_failure_exits_1(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
-    monkeypatch.setattr("polyfetch_scrape.cli._chromium_ok", lambda headless=True: False)
+    monkeypatch.setattr(
+        "polyfetch_scrape.cli._chromium_launch_error", lambda headless=True: _MISSING
+    )
     monkeypatch.setattr("polyfetch_scrape.cli._install_chromium", lambda: 1)
 
     result = runner.invoke(app, ["doctor", "--fix"])
 
     assert result.exit_code == 1
     assert "install failed" in result.output
+
+
+@pytest.mark.parametrize("args", [["doctor", "--headed"], ["doctor", "--headed", "--fix"]])
+def test_doctor_headed_without_display_names_the_display_not_the_browser(
+    monkeypatch: pytest.MonkeyPatch, args: list[str]
+) -> None:
+    """#353: the browser is there, the display is not — `--fix` would reinstall for nothing."""
+
+    def _must_not_install() -> int:
+        raise AssertionError("doctor must not reinstall a browser that is installed")
+
+    monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
+    monkeypatch.setattr(
+        "polyfetch_scrape.cli._chromium_launch_error", lambda headless=True: _NO_DISPLAY
+    )
+    monkeypatch.setattr("polyfetch_scrape.cli._install_chromium", _must_not_install)
+
+    result = runner.invoke(app, args)
+
+    assert result.exit_code == 1
+    assert "needs a display" in result.output
+    assert "xvfb-run -a" in result.output
+    assert "missing" not in result.output
+    assert "--fix" not in result.output
 
 
 def _dangling_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
@@ -1116,7 +1155,9 @@ def _dangling_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Pa
     link.symlink_to(target)
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(link))
     monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
-    monkeypatch.setattr("polyfetch_scrape.cli._chromium_ok", lambda headless=True: False)
+    monkeypatch.setattr(
+        "polyfetch_scrape.cli._chromium_launch_error", lambda headless=True: _MISSING
+    )
     return link, target
 
 
@@ -1163,7 +1204,9 @@ def test_doctor_fix_creates_target_of_a_dangling_parent_symlink(
     monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
     monkeypatch.setattr("polyfetch_scrape.cli.sys.platform", "linux")
     monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
-    monkeypatch.setattr("polyfetch_scrape.cli._chromium_ok", lambda headless=True: False)
+    monkeypatch.setattr(
+        "polyfetch_scrape.cli._chromium_launch_error", lambda headless=True: _MISSING
+    )
     monkeypatch.setattr("polyfetch_scrape.cli._install_chromium", lambda: 0)
 
     result = runner.invoke(app, ["doctor", "--fix"])
@@ -1181,7 +1224,9 @@ def test_doctor_fix_reports_an_uncreatable_target_without_a_traceback(
     (tmp_path / "b").symlink_to(link)
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(link))
     monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
-    monkeypatch.setattr("polyfetch_scrape.cli._chromium_ok", lambda headless=True: False)
+    monkeypatch.setattr(
+        "polyfetch_scrape.cli._chromium_launch_error", lambda headless=True: _MISSING
+    )
     monkeypatch.setattr("polyfetch_scrape.cli._install_chromium", lambda: 0)
 
     result = runner.invoke(app, ["doctor", "--fix"])
@@ -1196,7 +1241,9 @@ def test_doctor_missing_plain_path_reports_no_symlink(
 ) -> None:
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "absent"))
     monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
-    monkeypatch.setattr("polyfetch_scrape.cli._chromium_ok", lambda headless=True: False)
+    monkeypatch.setattr(
+        "polyfetch_scrape.cli._chromium_launch_error", lambda headless=True: _MISSING
+    )
 
     result = runner.invoke(app, ["doctor"])
 
