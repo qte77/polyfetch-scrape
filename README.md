@@ -121,6 +121,7 @@ Each row is a trade-off, not a claim of superiority. See the [scraping landscape
 
 ## References
 
+- [Glossary](docs/glossary.md) — the scraping and browser terms these docs use (tier, JA3, CDP, soft block, …)
 - [Public API reference](docs/api-reference.md) — full signatures for `fetch`, `RenderOptions`, `Response`, `RetryPolicy`, and the exception hierarchy
 - [Scripting cookbook](docs/scripting.md) — worked `render_session().page` recipes (DevTools capture, aria_snapshot, walks, live emulation)
 - [Using without installing](USING.md) — call polyfetch from another repo/agent via `uv run --project` (env-borrow contract: invocation, JSON schema, errors, stable surface)
