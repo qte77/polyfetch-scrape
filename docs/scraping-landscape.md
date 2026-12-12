@@ -73,9 +73,9 @@ Both 403 rows carry a *browser* User-Agent, so the block does not key on the UA 
 
 | Site | Status | Headers | Reading |
 |---|---|---|---|
-| `www.congress.gov` | `403` | `server: cloudflare`, `cf-mitigated: challenge` | a Cloudflare Challenge Page, flagged by the header on a `403` |
-| `www.idealista.com` | `403` | `server: cloudflare`, no `cf-mitigated` | a block, not a Challenge Page, so the reader service and `curl` met different responses |
-| `www.zoominfo.com` | `200` | `server: cloudflare` | not blocked for `curl`; the vendor behind the reader's denial page was not identified |
+| `www.congress.gov` | `403` | `server: cloudflare`, `cf-mitigated: challenge` | flagged as a Cloudflare Challenge Page by `cf-mitigated: challenge` (body not checked) |
+| `www.idealista.com` | `403` | `server: cloudflare`, no `cf-mitigated` | a `403` without the challenge header; the headers don't show whether Cloudflare or the site issued it. The reader's page was titled "Just a moment...", so the two clients likely met different responses |
+| `www.zoominfo.com` | `200` | `server: cloudflare` | `curl` got a `200` (body not checked); the vendor behind the reader's denial page was not identified |
 
 **Takeaways (with first-party citations):**
 
