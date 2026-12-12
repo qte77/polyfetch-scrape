@@ -77,7 +77,6 @@ Both 403 rows carry a *browser* User-Agent, so the block does not key on the UA 
 | `www.idealista.com` | `403` | `server: cloudflare`, no `cf-mitigated` | a block, not a Challenge Page, so the reader service and `curl` met different responses |
 | `www.zoominfo.com` | `200` | `server: cloudflare` | not blocked for `curl`; the vendor behind the reader's denial page was not identified |
 
-
 **Takeaways (with first-party citations):**
 
 - **A User-Agent swap alone is not enough when a site fingerprints the client independently of the UA.** `www.hamiltoncompany.com` (above) `403`s a hand-rolled `curl` that already carries a *browser* UA + browser `Accept`/`Referer`, yet returns `200` to polyfetch's `curl_cffi` tier — same UA class, different TLS/client profile. This is the concrete rationale for the TLS-impersonation tier over header-spoofing alone: `curl_cffi` replays a real browser's TLS/JA3 handshake, which header edits cannot ([curl_cffi README](https://github.com/lexiforest/curl_cffi#requests-like)). Answers [#39](https://github.com/qte77/polyfetch-scrape/issues/39).
