@@ -6,7 +6,7 @@ Terms these docs use, in plain words. Each entry says what the term means and po
 
 ### Tier
 
-One of polyfetch's three backends, tried cheapest first: [httpx](#httpx) → [curl_cffi](#curl_cffi) → [Patchright](#patchright). A `403` or a TLS error moves the request to the next tier. `--tier` pins one backend; `--min-tier` and `--max-tier` bound the range. See [Fallback tiers](../USING.md#fallback-tiers-automatic).
+One of polyfetch's three backends, tried cheapest first: [httpx](#httpx) → [curl_cffi](#curl_cffi) → [Patchright](#patchright). A `403`, a TLS error or a [soft block](#soft-block) moves the request to the next tier. `--tier` pins one backend; `--min-tier` and `--max-tier` bound the range. See [Fallback tiers](../USING.md#fallback-tiers-automatic).
 
 ### httpx
 
@@ -66,7 +66,7 @@ A page a site shows instead of the content while it decides whether the client i
 
 ### Soft block
 
-A refusal dressed as a success: an empty HTML page with a `2xx` status instead of a `403`. polyfetch treats it like a `403` and moves to the next [tier](#tier). See [Errors & exit codes](../USING.md#errors--exit-codes).
+A refusal dressed as a success: a `GET` that answers `2xx` (not `204`) with an empty body and an HTML or missing `Content-Type`, instead of a `403`. polyfetch treats it like a `403` and moves to the next [tier](#tier). See [Errors & exit codes](../USING.md#errors--exit-codes).
 
 ### Egress IP
 
