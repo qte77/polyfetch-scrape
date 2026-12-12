@@ -4,7 +4,7 @@ name: Canonical probe
 # Weekly real-network probe of the canonical anti-bot + feature targets so
 # browser-space drift surfaces automatically: a PASSING target that starts
 # failing (curl_cffi / patchright staleness, or a sandbox going away) fails the
-# job → GitHub notifies. The documented ceilings (g2.com, scrapingcourse
+# job, and the report-failure job below opens or updates an issue. The documented ceilings (g2.com, scrapingcourse
 # challenges) stay xfail — an xpass there means headless capability improved.
 #
 # Schedule + manual only — never on push/PR: it hits real networks and downloads
@@ -40,3 +40,42 @@ jobs:
       # DISPLAY. The runner image ships the xvfb package.
       - name: Probe canonical targets (real network)
         run: xvfb-run -a make test_e2e
+
+  # A failed scheduled run only emails whoever last edited this file, so the probe once
+  # stayed red for ten weeks unnoticed (#375). This job opens one issue, or comments on
+  # the open one, with the run link. It is a separate job so that only it holds
+  # `issues: write`; the probe job, which runs real-network code, stays read-only. A
+  # green run leaves the issue alone: a person closes it after checking the fix.
+  # `cancelled` is included because a probe that hits its timeout may end as cancelled
+  # rather than failed, and a hang is the kind of drift this job exists to report.
+  report-failure:
+    needs: probe
+    if: ${{ always() && (needs.probe.result == 'failure' || needs.probe.result == 'cancelled') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    # Two runs failing at once must not both find no issue and both open one.
+    concurrency:
+      group: probe-failure-issue
+      cancel-in-progress: false
+    steps:
+      - name: Open or update the probe-failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          label="probe-failure"
+          title="Canonical probe is failing"
+          gh label create "$label" --color B60205 \
+            --description "Opened by the Canonical probe workflow when a run fails" --force
+          number=$(gh issue list --state open --label "$label" --json number,title \
+            --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "Failed again on \`$GITHUB_REF_NAME\`: $RUN_URL"
+          else
+            gh issue create --title "$title" --label "$label" --body "The Canonical probe failed on \`$GITHUB_REF_NAME\`: $RUN_URL
+
+          Later failed runs add a comment here; a green run does not close this issue. Close it once a run passes after the fix."
+          fi

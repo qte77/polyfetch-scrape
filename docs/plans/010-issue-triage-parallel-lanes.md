@@ -232,7 +232,7 @@ The **only** list of open work. Strike a row (`~~…~~ ✅ #PR`) in the PR that 
 | 368 | Benchmark polyfetch on String's 100-URL list | C | agent (rerun after #354 or #59 changes) | 3 | S | Run 1 posted (15/100, 2026-12-11); each rerun posts a dated comparison on #368 and records the egress context (host kind, date) and `cf-mitigated` per URL, per the 2026-12-12 note on #368 |
 | ~~—~~ | ~~Challenge recognition in USING.md: `cf-mitigated: challenge`, outcome depends on who asks, wait for a selector~~ ✅ #373 | C | agent | 3 | S | Shipped |
 | ~~—~~ | ~~Weekly Canonical probe red since 2026-10-05 (e2e tests hit the DNS stub; headed test skipped without a display)~~ ✅ #374 | C | agent | 4 | S | Shipped; PR CI green. The 2026-12-14 scheduled run is the first check on the runner |
-| 375 | Probe failure opens or updates an issue (needs `issues: write` on the probe workflow) | C | owner (tier-3 review: workflow permissions) | 3 | S | A failing probe run opens one issue, a later failure comments on it, and a green run leaves it alone |
+| ~~375~~ | ~~Probe failure opens or updates an issue (needs `issues: write` on the probe workflow)~~ [x] #380 | C | owner (tier-3 review: workflow permissions) | 3 | S | Shipped: a separate `report-failure` job holds `issues: write`; the probe job stays read-only |
 | ~~—~~ | ~~Glossary (`docs/glossary.md`, ~20 terms: curl_cffi, CDP, JA3, Patchright, xvfb …) linked from README and USING.md~~ [x] #379 (owner OK 2026-12-12; 22 terms) | C | owner (OK given 2026-12-12) | 2 | S | Glossary merged; terms linked on first use in USING.md |
 
 ## Watch-outs
