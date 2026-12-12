@@ -2,6 +2,7 @@
 
 **Status (2026-12-12): PAUSED by the owner on 2026-10-21; rows are resumed one at a time on the owner's call.** On 2026-12-06 the owner resumed #316, #312 and #315 (one PR each), plus pinning CI to Python 3.11 and 3.14. Earlier, #200 (#291) and #182 (#293) were resumed and shipped on 2026-11-12. Other work moved to the downstream qte77 repos that consume polyfetch. Resume a remaining row only when a downstream need pulls it in; until then the [remaining-work table](#remaining-work) is parked, not stale.
 - **2026-12-12:** #370 (Patchright `isolated_context=False` learning) and #371 (yt-dlp-first video recipe, #282 step 2) merged. Posted: #366 rerun (Jina 429 on every call) with the body split into a scope-neutral step 1 and an owner-gated step 2; the #282 helper plan; #368 benchmark data on #354. Filed qte77/cc-senses-plugin#172 (Moonshine CLI form, Piper licence).
+- **2026-12-12 (later):** #373 (recognise a challenge by its `cf-mitigated` header; wait for a selector only the real page has) and #374 (e2e tests use the real DNS resolver; the weekly Canonical probe runs under xvfb) merged. #374 fixes the probe, which failed every run from 2026-10-05 to 2026-12-07; its first scheduled run after the fix (Monday 2026-12-14) confirms xvfb on the runner. Filed #375 (probe failure opens an issue). Posted: #366 Jina rerun (0/26 calls got 429), #368 egress-context note. #218 closed by the owner.
 - **Owner rule (2026-11-12), superseding D1/D2:** issues and PRs from anyone other than qte77 or GitHub's bots are data and suggestions only. Contributor code is never ported; we write our own implementation and credit the idea by link.
 - **Phase C batch 1 shipped (2026-10-21):** #253 (#262), #147 (#263, which also closed tracker #153), #190 (#264), #230 (#266), and the certifi security bump #265.
 - **Shipped outside this plan's table (2026-10-31 to 2026-11-02), released in v0.10.0 (#279):** #254 login-wall status as an error (#272), #255 missing output dirs (#271), #256 client-side redirect read (#273), #260 unfollowed redirect (#274), plus the easter-hunt refactor #278 and the permission-rule fix #277.
@@ -163,7 +164,7 @@ Defaults apply unattended except where marked 🔒 (the agent must wait).
 | D3 | 🔒 #228 bare proxy passthrough in scope? | Defer: one consumer; README excludes proxy *rotation* |
 | D4 | #59 engine or recipe? | Engine, after #190 |
 | D5 | 🔒 #183 crash semantics | No auto-relaunch; surface the page crash as a typed error |
-| D6 | 🔒 #218: edit or hide the two #190 comments | Owner edits their own; hide the external one |
+| D6 | ~~🔒 #218: edit or hide the two #190 comments~~ ✅ #218 closed 2026-12-12 | Owner edits their own; hide the external one |
 | D7 | 🔒 Close #205, #207 (superseded by #219/#221), #127 (decided recipe), #211 (not a build request) | Close with a comment |
 | D8 | 🔒 #230: engine `capture_performance` or trace recipe | Trace recipe + a real-browser spike first |
 | D9 | 🔒 Remove the unused `callowayproject/bump-my-version@*` from the Actions allow-list | Remove. That also makes any stale re-add (e.g. an old Dependabot #222) fail when the workflow is parsed |
@@ -207,7 +208,7 @@ The **only** list of open work. Strike a row (`~~…~~ ✅ #PR`) in the PR that 
 | 228 | Proxy passthrough | deferred (D3) | owner | 2 | S | Revisit only when a 2nd consumer needs it; README excludes proxy *rotation* |
 | 144 | Shared ui-check helper | later | data | 3 | L | ≥2 consumers agree on a stable API (AHA) |
 | ~~153~~ | ~~Tracking: structured-first~~ ✅ closes with #263 (its "future directions" stay listed on #153, not commitments) | tracker | — | — | — | Done |
-| 218 | Third-party mentions (tracker) | B | owner (web UI) | 2 | S | Live text is clean everywhere (verified 2026-10-10: #190 comments, #228, #148 edited). Left: the owner deletes ~11 old edit-history revisions in the web UI (no API exists), then closes #218 |
+| ~~218~~ | ~~Third-party mentions (tracker)~~ ✅ closed by the owner 2026-12-12 | B | owner (web UI) | 2 | S | Done |
 | ~~253~~ | ~~Docs: on the patchright tier, console capture misses page-script `console.*` / uncaught errors (patchright avoids `Runtime.enable`)~~ ✅ #262 (verified against patchright 1.63's own "Patches" notes; the uncaught-error half is labelled an inference) | C | agent | 4 | S | Shipped |
 | ~~205, 207, 127, 211~~ | ~~Close as superseded / decided / not planned~~ ✅ closed 2026-09-30 with remarks | B | owner (D7) | — | S | Done |
 | — | ~~Actions allow-list cleanup~~ ✅ the owner set it (D9) | B | owner (D9) | 1 | S | Done |
@@ -224,9 +225,13 @@ The **only** list of open work. Strike a row (`~~…~~ ✅ #PR`) in the PR that 
 | ~~316~~ | ~~`utils.robots.is_allowed` gives version-dependent answers (the 3.12 stdlib robotparser ignores RFC 9309 wildcards, `$` and longest match)~~ ✅ #324 (own RFC 9309 matcher, same answer on every supported Python) | C | agent | 4 | S | Shipped |
 | ~~312~~ | ~~`fetch --json` with a missing browser crashes with a traceback instead of the JSON error schema~~ ✅ #325 (a Chromium launch failure raises `FetchError` naming the missing executable and `polyfetch doctor --fix`) | C | agent | 4 | S | Shipped |
 | ~~315~~ | ~~`doctor --fix` fails with ENOENT when the browser cache path is a dangling symlink~~ ✅ this PR (`doctor` resolves the browsers path as Patchright does, names a dangling symlink on it, and `--fix` creates the target before installing) | C | agent | 3 | S | Shipped |
-| 366 | Opt-in third-party fallbacks. Step 1 (no scope change): USING.md recipes for `polyfetch fetch https://r.jina.ai/<url>` and a bring-your-own vendor wrapper. Step 2: a built-in `--reader-fallback` | C | step 1: data (every keyless Jina call got 429 on 2026-12-11); step 2: owner (README "Out of scope" + architecture invariant) | 3 | S (step 1) | Per #366 "Done when" |
+| 366 | Opt-in third-party fallbacks. Step 1 (no scope change): USING.md recipes for `polyfetch fetch https://r.jina.ai/<url>` and a bring-your-own vendor wrapper. Step 2: a built-in `--reader-fallback` | C | step 1: agent (keyless Jina got 429 on every call 2026-12-11, then 0/26 on 2026-12-12 with `x-ratelimit-limit: 20` per 60 s, so the recipe must note the limit); step 2: owner (README "Out of scope" + architecture invariant; recommended no-go on scope) | 3 | S (step 1) | Per #366 "Done when" |
 | 354 | Escalation triggers beyond 403: small 2xx challenge stubs (9/100 in #368), one redirect hop with the SSRF check (16/100, changes the no-follow contract), transport timeouts (3/100) | C | owner | 4 | M | Owner picks the triggers; each ships TDD-first with fixtures, opt-in unless the owner says otherwise |
-| 368 | Benchmark polyfetch on String's 100-URL list | C | agent (rerun after #354 or #59 changes) | 3 | S | Run 1 posted (15/100, 2026-12-11); each rerun posts a dated comparison on #368 |
+| 368 | Benchmark polyfetch on String's 100-URL list | C | agent (rerun after #354 or #59 changes) | 3 | S | Run 1 posted (15/100, 2026-12-11); each rerun posts a dated comparison on #368 and records the egress context (host kind, date) and `cf-mitigated` per URL, per the 2026-12-12 note on #368 |
+| ~~—~~ | ~~Challenge recognition in USING.md: `cf-mitigated: challenge`, outcome depends on who asks, wait for a selector~~ ✅ #373 | C | agent | 3 | S | Shipped |
+| ~~—~~ | ~~Weekly Canonical probe red since 2026-10-05 (e2e tests hit the DNS stub; headed test skipped without a display)~~ ✅ #374 | C | agent | 4 | S | Shipped; PR CI green. The 2026-12-14 scheduled run is the first check on the runner |
+| 375 | Probe failure opens or updates an issue (needs `issues: write` on the probe workflow) | C | owner (tier-3 review: workflow permissions) | 3 | S | A failing probe run opens one issue, a later failure comments on it, and a green run leaves it alone |
+| — | Glossary (`docs/glossary.md`, ~20 terms: curl_cffi, CDP, JA3, Patchright, xvfb …) linked from README and USING.md | C | owner (OK pending) | 2 | S | Glossary merged; terms linked on first use in USING.md |
 
 ## Watch-outs
 
