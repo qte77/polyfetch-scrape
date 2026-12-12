@@ -44,7 +44,13 @@ def _stub_getaddrinfo(*_args: object, **_kwargs: object) -> Sequence[_AddrInfo]:
 
 
 @pytest.fixture(autouse=True)
-def _no_real_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+def _no_real_dns(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    # e2e tests hit the real network on purpose, so they need the real resolver. The
+    # patch target is the `socket` module itself, so the stub replaces getaddrinfo for
+    # the whole process: every client, pinned or not, would dial the stub address
+    # instead of the target (the cause of the red weekly probe since 2026-10-05).
+    if request.node.get_closest_marker("e2e") is not None:
+        return
     monkeypatch.setattr(_GETADDRINFO, _stub_getaddrinfo)
 
 

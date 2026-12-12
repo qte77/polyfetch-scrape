@@ -477,9 +477,12 @@ class _NetworkCaptureFixtureHandler(http.server.BaseHTTPRequestHandler):
             )
         elif self.path == "/fingerprint-check":
             # Main-world values of the same native getters fingerprint_report() reads (#179).
+            # A function, not values captured while parsing: during parsing a headless
+            # window can still report outerWidth/outerHeight 0, which made the test flaky.
             self._html(
                 200,
                 "<html><body><script>"
+                "window.__mainSignals = () => {"
                 "const gl = (() => { try {"
                 "const g = document.createElement('canvas').getContext('webgl');"
                 "const e = g && g.getExtension('WEBGL_debug_renderer_info');"
@@ -488,14 +491,14 @@ class _NetworkCaptureFixtureHandler(http.server.BaseHTTPRequestHandler):
                 "} catch (x) { return [null, null]; } })();"
                 # `?? null` keeps every key: JSON.stringify would drop an undefined one.
                 "const p = (f) => { try { return f() ?? null; } catch (x) { return null; } };"
-                "document.documentElement.setAttribute('data-main', JSON.stringify({"
+                "return {"
                 "webgl_vendor: gl[0] ?? null, webgl_renderer: gl[1] ?? null,"
                 "webdriver: p(() => navigator.webdriver),"
                 "user_agent: p(() => navigator.userAgent),"
                 "plugins: p(() => navigator.plugins.length),"
                 "mime_types: p(() => navigator.mimeTypes.length),"
                 "languages: p(() => Array.from(navigator.languages)),"
-                "outer_width: p(() => outerWidth), outer_height: p(() => outerHeight)}));"
+                "outer_width: p(() => outerWidth), outer_height: p(() => outerHeight)}; };"
                 "</script></body></html>",
             )
         elif self.path == "/driver":
@@ -597,11 +600,12 @@ def test_fingerprint_report_matches_main_world_native_getters(
     network_capture_fixture_server,
 ) -> None:
     """#179: the report reads from Patchright's isolated world. Native getters (navigator.*,
-    outerWidth, WebGL) should read the same there as in the page's main world, which the
-    fixture page writes into a DOM attribute. Asserts parity only, not which tells appear
-    (those depend on the Chromium build and host)."""
+    outerWidth, WebGL) should read the same there as in the page's main world, read here
+    through the fixture page's own function with `isolated_context=False`, right before the
+    report. Asserts parity only, not which tells appear (those depend on the Chromium build
+    and host)."""
     with render_session(f"{network_capture_fixture_server}/fingerprint-check") as s:
-        main = json.loads(s.page.locator("html").get_attribute("data-main") or "{}")
+        main = s.page.evaluate("() => window.__mainSignals()", isolated_context=False)
         report = s.fingerprint_report()
 
     assert report["signals"] == main

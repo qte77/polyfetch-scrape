@@ -47,7 +47,7 @@
 | `make complexity` | Cognitive complexity with complexipy | Default threshold 15 |
 | `make audit` | Scan dependencies for known vulnerabilities (`pip-audit`) | Queries PyPI's advisory API, so it needs network — deliberately **not** part of `validate`, which must stay runnable offline. CI runs it as its own step. |
 | `make test` | Run unit tests (verbose; e2e skipped) | |
-| `make test_e2e` | Run e2e tests against real network | Opt-in; requires `make setup_browsers` |
+| `make test_e2e` | Run e2e tests against real network | Opt-in; requires `make setup_browsers`. The headed test skips without a display; run `xvfb-run -a make test_e2e` to include it, as the weekly Canonical probe does |
 | `make test_coverage` | Unit tests with coverage threshold | Threshold 90 % |
 | `make validate` | Full pre-commit pipeline | lint + types + complexity + cov |
 | `make ci` | Check-only CI pipeline (no mutation) | Same gates as `validate`, non-mutating; run by `.github/workflows/test.yml` |
