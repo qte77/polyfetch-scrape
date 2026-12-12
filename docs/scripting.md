@@ -276,7 +276,8 @@ download with `--show-body`, then ask `ffprobe`/`ffmpeg` what's in it.
 common static forms (a `<video>`/`<source>` tag, `og:video`, a JSON-LD `VideoObject`) and many
 sites have a dedicated extractor. `uvx yt-dlp -O url "<page-url>"` prints the media URL without
 downloading; drop `-O url` to download. yt-dlp is not a polyfetch dependency; `uvx` runs it on
-demand. Use the steps below when yt-dlp's own request is blocked and a polyfetch tier gets
+demand. It makes its own requests without polyfetch's internal-address guard, so give it only URLs
+you would let polyfetch fetch. Use the steps below when yt-dlp's own request is blocked and a polyfetch tier gets
 through, or when the player uses a `blob:` source (see the HAR step).
 
 ```bash
@@ -337,8 +338,9 @@ jq -r '.log.entries[].request.url | select(test("\\.(m3u8|mpd)([?#]|$)"))' page.
 ```
 
 Hand the URL it prints to `ffmpeg` (below) or `yt-dlp`. Keep its query string, since signed
-manifest URLs need it. The HAR holds every request and response header, cookies included, so
-treat it as a secret.
+manifest URLs need it; that also means the printed URL can carry an access token, so treat it
+as a secret. The HAR holds every request and response header, cookies included, so treat it as
+a secret too.
 
 A plain file (MP4, WebM) downloads the same way as any other binary response:
 
