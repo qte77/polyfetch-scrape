@@ -57,7 +57,13 @@
       "Bash(rtk ls *)",
       "Bash(rtk read *)",
       "Bash(ffprobe *)",
-      "mcp__plugin_cloudflare_cloudflare-docs__search_cloudflare_documentation"
+      "mcp__plugin_cloudflare_cloudflare-docs__search_cloudflare_documentation",
+      "Bash(rtk proxy grep *)",
+      "Bash(/usr/bin/grep *)",
+      "Bash(/usr/bin/git status *)",
+      "Bash(/usr/bin/git rev-parse *)",
+      "mcp__plugin_context7_context7__query-docs",
+      "mcp__plugin_context7_context7__resolve-library-id"
     ],
     "deny": [
       "Bash(awk:*)",
