@@ -116,7 +116,7 @@ Each row is a trade-off, not a claim of superiority. See the [scraping landscape
 
 ## What it does not do
 
-- **Out of scope** (use a dedicated tool): proxy / residential-IP rotation, LLM-ready HTML→markdown extraction, a hosted scraping service, automated CAPTCHA solving, and domain API wrappers (arXiv, patents, …) — those belong in downstream packages that consume `fetch()`.
+- **Out of scope** (use a dedicated tool): proxy / residential-IP rotation, LLM-ready HTML→markdown extraction, a hosted scraping service (to plug in a reader or vendor of your choice, see [USING → Bot checks and challenges](USING.md#bot-checks-and-challenges)), automated CAPTCHA solving, and domain API wrappers (arXiv, patents, …) — those belong in downstream packages that consume `fetch()`.
 - **Not in the engine, but scriptable** on `render_session().page`: accessibility snapshots, multi-step walks, ad-hoc element screenshots, live viewport changes — see [Two layers](#two-layers-engine--scripting-substrate).
 
 ## References
