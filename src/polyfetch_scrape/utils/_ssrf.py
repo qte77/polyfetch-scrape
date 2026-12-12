@@ -382,8 +382,8 @@ def _unmap(addr: _IPAddress) -> _IPAddress:
 #
 # The rest are called global by every CPython checked, 3.11 to 3.14 (#364). The
 # two IPv4-embedding ranges are blocked whole rather than unmapped: both are
-# obsolete (RFC 4291 deprecates the first; RFC 6145, replacing RFC 2765, dropped
-# the second), so neither is an address a public page is fetched from, and
+# obsolete (RFC 4291 deprecates the first; RFC 6145, which obsoletes RFC 2765,
+# uses RFC 6052's formats instead of the second), so neither is an address a public page is fetched from, and
 # blocking whole does not depend on how a host routes them. (A Linux 6.8 host answered "Network is
 # unreachable" for ::127.0.0.1, so it did not reach IPv4 loopback there; other
 # systems were not checked.)

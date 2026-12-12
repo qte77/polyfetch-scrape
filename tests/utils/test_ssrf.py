@@ -542,6 +542,7 @@ def test_listed_ranges_are_internal_even_when_called_global(
         "[100:0:0:2::1]",  # above 100:0:0:1::/64
         "[::1:0:0:1]",  # above ::/96
         "[::ffff:1:0:1]",  # above ::ffff:0:0:0/96
+        "[febf:ffff::1]",  # below fec0::/10 (top of link-local; is_global is forced here)
     ],
 )
 def test_neighbours_of_the_listed_ranges_stay_external(
