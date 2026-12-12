@@ -59,13 +59,13 @@ entry for the exact fields, caps, and stealth-safety notes.
 > (CORS / a browser extension / a proxy) can succeed here and read clean. Treat an empty capture as
 > "no error *on this network*", not "no error".
 >
-> **Caveat:** `page.evaluate` runs in an **isolated world** under Patchright. The DOM is shared, but
-> globals defined by the page's own scripts (`window.Chart`, `window.THREE`, module-scoped vars) read
-> back `undefined` even when they exist and work. This fails *silently* — `evaluate` returns
-> `undefined` rather than raising, so an assertion on page state yields a confident, wrong "it did not
-> render". Use **screenshots as ground truth** for "did it render", `page.on(...)` for "did it load",
-> and reserve `evaluate` for DOM you set or read structurally (element presence, attributes,
-> `textContent`).
+> **Caveat:** by default `page.evaluate` runs in an **isolated world** under Patchright. The DOM is
+> shared, but globals defined by the page's own scripts (`window.Chart`, `window.THREE`,
+> module-scoped vars) read back `undefined` even when they exist and work. This fails *silently* —
+> `evaluate` returns `undefined` rather than raising, so an assertion on page state yields a
+> confident, wrong "it did not render". To read a page global, pass Patchright's
+> `isolated_context=False` (see [scripting → What NOT to do](docs/scripting.md#what-not-to-do)).
+> Use **screenshots as ground truth** for "did it render" and `page.on(...)` for "did it load".
 >
 > **Caveat:** on the patchright tier, `console_errors` / `page.on("console")` / `page.on("pageerror")`
 > only see **browser-generated** messages (e.g. a CORS failure), never page-script output. Verified

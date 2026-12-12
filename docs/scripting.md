@@ -245,7 +245,8 @@ trace (e.g. `navigationStart`), never against wall-clock time.
 - `performance.getEntriesByType("navigation")` **is** reachable via `page.evaluate()` and
   returns the full Navigation Timing entry (`domContentLoadedEventEnd`, `loadEventEnd`,
   `transferSize`, etc.) — Patchright's isolated-evaluate-world caveat
-  ([`AGENT_LEARNINGS.md`](../AGENT_LEARNINGS.md)) applies to page-script-defined globals, not
+  ([`AGENT_LEARNINGS.md`](../AGENT_LEARNINGS.md)) applies to page-script-defined globals (unless you pass
+  `isolated_context=False`, see [What NOT to do](#what-not-to-do)), not
   to this native DOM API.
 - `performance.getEntriesByType("paint" | "largest-contentful-paint" | "layout-shift")` via
   `page.evaluate()` — including a buffered `PerformanceObserver`, the standard fallback for
@@ -557,17 +558,18 @@ exists. `viewport` and `color_scheme` sit on the seam: pass them once at
 
 ## What NOT to do
 
-`page.evaluate` runs in an **isolated execution world** under Patchright (a stealth
-Playwright fork), not the page's main world. The DOM is shared, but a JS global the
-page's own scripts define (`window.Foo`) reads back as `undefined` from `evaluate`
-even though it exists and works in the page:
+By default `page.evaluate` runs in an **isolated execution world** under Patchright (a
+stealth Playwright fork), not the page's main world. The DOM is shared, but a JS global
+the page's own scripts define (`window.Foo`) reads back as `undefined`, and nothing
+raises. To read such a global, pass Patchright's `isolated_context=False`:
 
 ```python
 with render_session(url) as s:
     s.page.evaluate("() => typeof window.Foo")  # "undefined" — even if Foo is defined and used
+    s.page.evaluate("() => typeof window.Foo", isolated_context=False)  # the real type
 ```
 
-Don't assert page-script globals via `evaluate`. Use `s.shot(name)` (screenshots) as
-ground truth for "did it render", `page.on(...)` for "did it load", and reserve
-`evaluate` for DOM you set or read structurally — element presence, attributes,
-`textContent`.
+Keep the default for everything else: Patchright's README says the isolated world is how
+it avoids the `Runtime.enable` detection leak, and whether a main-world call can be
+detected is untested here. Use `s.shot(name)` (screenshots) as ground truth for "did it
+render", and `page.on(...)` for "did it load".
