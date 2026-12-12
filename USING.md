@@ -289,15 +289,15 @@ Date anything read from a capture to the capture's timestamp, not the fetch date
 *A reader URL.* Jina Reader takes the page URL appended to its own and returns the page as text:
 
 ```bash
-polyfetch fetch https://r.jina.ai/<url> --max-tier curl_cffi --max-attempts 1 --json
+polyfetch fetch https://r.jina.ai/<url> --tier httpx --max-attempts 1 --json
 ```
 
-On 2026-12-12 this returned a Wikipedia article as `200`, `text/plain`, about 50 KB, from the httpx tier. Traps seen the same day:
+On 2026-12-12 this returned a Wikipedia article as `200`, `text/plain`, about 50 KB. Traps seen the same day (point-in-time; the service's limits and behaviour change):
 
-- Without a key the limit is 20 requests a minute ([Jina's rate-limit table](https://jina.ai/reader/); responses carried `x-ratelimit-limit: 20, 20;w=60`). Keep `--max-attempts 1` and `--max-tier curl_cffi`. Jina reports its own refusals as a `403` with a JSON body, so polyfetch reads them as a bot block and, by default, retries up to the browser tier, which uses up the limit.
+- Without a key the limit is 20 requests a minute ([Jina's rate-limit table](https://jina.ai/reader/); responses carried `x-ratelimit-limit: 20, 20;w=60`). Jina reports its own refusals as a `403` with a JSON body, so polyfetch reads them as a bot block: by default it retries on each tier, up to the browser tier, and uses up the limit. `--tier httpx --max-attempts 1` keeps it to one request per URL.
 - A `200` doesn't mean you got the page. When the origin served Jina a challenge, Jina returned it with status `200`, a short body and a line starting `Warning: This page maybe requiring CAPTCHA`. Check for that line and for the challenge's title.
 - Jina can refuse a whole domain for a while because of someone else's traffic. It answered `example.com` with a `403` saying anonymous access to the domain was blocked for a time.
-- Jina caches results (5 minutes per its page, 3600 s per its [README](https://github.com/jina-ai/reader)), so a cached challenge can come back after the origin would serve you. The CLI can't set request headers. From Python, send `X-No-Cache: true` to skip the cache, and `DNT: 1`, which Jina says keeps the request out of its cache and logs:
+- Jina caches results (5 minutes per its page, 3600 s per its [README](https://github.com/jina-ai/reader); the two disagree), so a cached challenge can come back after the origin would serve you. The CLI can't set request headers. From Python, send `X-No-Cache: true` to skip the cache, and `DNT: 1`, which Jina says keeps the request out of its cache and logs (not checked here):
 
 ```python
 from polyfetch_scrape import FetchError, RetryPolicy, fetch
@@ -307,7 +307,7 @@ def read_via_jina(url: str) -> str:
     r = fetch(
         "https://r.jina.ai/" + url,
         headers={"DNT": "1", "X-No-Cache": "true"},
-        max_tier="curl_cffi",
+        tier="httpx",
         retry=RetryPolicy(max_attempts=1),
     )
     text = r.body.decode("utf-8", "replace")
@@ -331,7 +331,7 @@ def fetch_or_vendor(url: str, vendor_fetch) -> tuple[bytes, str]:
         return vendor_fetch(url), "vendor"  # the vendor's copy, not the origin's bytes
 ```
 
-Use your own account and read the vendor's terms: they bind you. polyfetch names no vendor here, and none was tested.
+Use your own account and check the vendor's terms before you rely on it. No hosted-vendor client was tested here.
 
 **A sign-in modal is not a block.** A `200` page that shows an in-page "sign in to see more" modal is a normal response: the page is there, only the visible view is covered. Such a page often carries its content in JSON-LD, the site's own machine-readable summary (for a post, a `SocialMediaPosting` block with `articleBody`). Read it with `fetch <url> --json --jsonld` instead of scraping around the modal ([#314](https://github.com/qte77/polyfetch-scrape/issues/314)). Whether you may fetch the site at all (robots.txt, terms) stays your decision.
 
