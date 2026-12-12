@@ -239,18 +239,20 @@ After a patchright upgrade (e.g. 1.63 = Chromium 153), run `polyfetch doctor --f
 
 Some pages sit behind a JavaScript bot check (an interstitial such as "Just a moment…") that only a real browser can pass. polyfetch has the pieces to try; this section says how to recognise the case and how to combine them. It doesn't solve CAPTCHAs (out of scope, see [`README.md`](README.md)).
 
-**Recognise it.** A `403` on every tier, or a `200` whose page title is the challenge's, may be a JavaScript check. It can also be the reputation of your egress IP (a data-centre range, for example), which no browser setting fixes; see [#228](https://github.com/qte77/polyfetch-scrape/issues/228).
+**Recognise it.** A `403` on every tier, or a `200` whose page title is the challenge's, may be a JavaScript check. It can also be the reputation of your egress IP (a data-centre range, for example), which no browser setting fixes; see [#228](https://github.com/qte77/polyfetch-scrape/issues/228). Cloudflare marks every challenge page with a `cf-mitigated: challenge` response header ([Cloudflare docs](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/detect-response/)); a failed `fetch --json` shows it in `headers` when the response was captured (see [Output schema](#output-schema---json)). Other vendors use other markers.
 
-**Combine the flags.** Headed Chromium on the browser tier, under `xvfb-run -a` on a host without a display, waiting until the challenge title is gone:
+**Whether you get a challenge depends on who asks.** The same URL can challenge one client or egress IP and serve another the page. On 2026-12-12 one site served Cloudflare's challenge to a hosted reader service and a plain `200` to `curl` from our dev host ([`docs/scraping-landscape.md`](docs/scraping-landscape.md)). A pass or a block on one host says little about another, so test from the host that will run the job.
+
+**Combine the flags.** Headed Chromium on the browser tier, under `xvfb-run -a` on a host without a display, waiting until the real page's content is there:
 
 ```bash
 xvfb-run -a uv run --project <polyfetch> polyfetch fetch <url> --tier patchright --headed \
   --device "Desktop Chrome" --wait-until load \
-  --wait-for-function '!document.title.includes("Just a moment")' \
+  --wait-for-selector '<a selector only the real page has>' \
   --output page.html --json
 ```
 
-- Use the title your target's challenge actually shows in `--wait-for-function`.
+- Waiting for the content works whatever the vendor. When you don't know the page yet, wait for the challenge to go away instead: Cloudflare's is titled "Just a moment...", so `--wait-for-function '!document.title.includes("Just a moment")'`. Other vendors show other titles; use the one your target actually shows.
 - Expect it to be flaky: one reported run from a data-centre host passed in about 2 of 4 attempts (2026-12-08, not re-checked here). Retry with a backoff rather than in a tight loop.
 - Use `--output` rather than `--show-body > FILE`: `xvfb-run` merges stderr into stdout, so an error would land in the file. `--output` writes only the page and no file on failure ([#313](https://github.com/qte77/polyfetch-scrape/issues/313)).
 - A host without a GPU still shows automation tells that a headed launch doesn't hide; `RenderSession.fingerprint_report()` ([#179](https://github.com/qte77/polyfetch-scrape/issues/179)) reports which ones your session shows. It is diagnostic only and does no spoofing; see [`docs/api-reference.md`](docs/api-reference.md).
