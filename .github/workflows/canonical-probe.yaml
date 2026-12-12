@@ -36,5 +36,7 @@ jobs:
       - name: Install Patchright Chromium
         run: make setup_browsers
 
+      # Under xvfb so the headed-launch test runs instead of skipping for lack of a
+      # DISPLAY. The runner image ships the xvfb package.
       - name: Probe canonical targets (real network)
-        run: make test_e2e
+        run: xvfb-run -a make test_e2e
