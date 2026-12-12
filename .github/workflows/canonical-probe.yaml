@@ -46,13 +46,19 @@ jobs:
   # the open one, with the run link. It is a separate job so that only it holds
   # `issues: write`; the probe job, which runs real-network code, stays read-only. A
   # green run leaves the issue alone: a person closes it after checking the fix.
+  # `cancelled` is included because a probe that hits its timeout may end as cancelled
+  # rather than failed, and a hang is the kind of drift this job exists to report.
   report-failure:
     needs: probe
-    if: failure()
+    if: ${{ always() && (needs.probe.result == 'failure' || needs.probe.result == 'cancelled') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       issues: write
+    # Two runs failing at once must not both find no issue and both open one.
+    concurrency:
+      group: probe-failure-issue
+      cancel-in-progress: false
     steps:
       - name: Open or update the probe-failure issue
         env:
@@ -67,9 +73,9 @@ jobs:
           number=$(gh issue list --state open --label "$label" --json number,title \
             --jq "map(select(.title == \"$title\")) | .[0].number // empty")
           if [ -n "$number" ]; then
-            gh issue comment "$number" --body "Failed again: $RUN_URL"
+            gh issue comment "$number" --body "Failed again on \`$GITHUB_REF_NAME\`: $RUN_URL"
           else
-            gh issue create --title "$title" --label "$label" --body "The weekly Canonical probe failed: $RUN_URL
+            gh issue create --title "$title" --label "$label" --body "The Canonical probe failed on \`$GITHUB_REF_NAME\`: $RUN_URL
 
           Later failed runs add a comment here; a green run does not close this issue. Close it once a run passes after the fix."
           fi
