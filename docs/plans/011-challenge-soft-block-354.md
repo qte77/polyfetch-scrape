@@ -2,7 +2,7 @@
 
 ## Handoff: read this first
 
-**Status (2026-12-13):** this plan is approved by the owner and coding has not started. main
+**Status (2026-12-13):** this plan is approved by the owner. Lane A is coded and open as a PR (2026-12-13); lanes B and C run separately. main
 is `181860f`. The arc's open work is tracked in plan 010
 (`docs/plans/010-issue-triage-parallel-lanes.md`, row 354 and row D11). This file is the HOW
 for the three lanes below.
