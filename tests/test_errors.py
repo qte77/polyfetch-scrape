@@ -2,10 +2,12 @@ import pytest
 
 from polyfetch_scrape._backends import (
     bounded_diagnostics,
+    has_challenge_header,
     is_suspected_soft_block,
     raise_for_terminal_status,
 )
 from polyfetch_scrape.errors import AuthRequired, FetchError, GoneError, LegalBlock
+from tests._challenge_pages import MARKERS
 
 
 @pytest.mark.parametrize(
@@ -126,3 +128,62 @@ def test_is_suspected_soft_block_does_not_match(
     method: str, status: int, body: bytes, content_type: str | None
 ) -> None:
     assert is_suspected_soft_block(method, status, body, content_type) is False
+
+
+# --- #354 challenge pages: structural markers on a small 2xx HTML GET --------------------
+
+_HTML = "text/html; charset=utf-8"
+
+
+@pytest.mark.parametrize("name", sorted(MARKERS))
+def test_challenge_marker_is_a_suspected_soft_block(name: str) -> None:
+    status, body, headers = MARKERS[name]
+    assert is_suspected_soft_block("GET", status, body, _HTML, headers) is True
+
+
+def test_challenge_header_name_is_case_insensitive_and_value_exact() -> None:
+    assert has_challenge_header({"X-Amzn-Waf-Action": "challenge"}) is True
+    assert has_challenge_header({"x-amzn-waf-action": "CHALLENGE"}) is True
+    assert has_challenge_header({"x-amzn-waf-action": "captcha"}) is False
+    assert has_challenge_header({}) is False
+    assert has_challenge_header(None) is False
+
+
+def test_aws_container_needs_both_the_element_and_the_challenge_script() -> None:
+    only_container = b'<div id="challenge-container"></div>'
+    only_script = b'<script src="/x/challenge.js"></script>'
+    assert is_suspected_soft_block("GET", 202, only_container, _HTML, {}) is False
+    assert is_suspected_soft_block("GET", 202, only_script, _HTML, {}) is False
+
+
+_BIG = b"<!-- " + b"x" * (32 * 1024) + b" -->"
+
+
+@pytest.mark.parametrize(
+    ("method", "status", "body", "content_type", "headers"),
+    [
+        # a normal page that merely says "captcha": no word list
+        ("GET", 200, b"<html><p>Solve the captcha to continue</p></html>", _HTML, {}),
+        # an SPA shell
+        ("GET", 200, b'<div id="root"></div><script src="/app.js"></script>', _HTML, {}),
+        # marker inside a body over 32 KiB
+        ("GET", 200, MARKERS["imperva"][1] + _BIG, _HTML, {}),
+        ("GET", 202, MARKERS["aws_container"][1] + _BIG, _HTML, {}),
+        # JSON 202 (header marker or not)
+        ("GET", 202, b'{"a": 1}', "application/json", {}),
+        ("GET", 202, b"", "application/json", {"x-amzn-waf-action": "challenge"}),
+        # HEAD, 204, 403 with a marker
+        ("HEAD", 200, MARKERS["imperva"][1], _HTML, {}),
+        ("GET", 204, MARKERS["imperva"][1], _HTML, {}),
+        ("GET", 403, MARKERS["imperva"][1], _HTML, {}),
+        ("GET", 200, b"<p>fine</p>", _HTML, {"x-amzn-waf-action": "captcha"}),
+    ],
+)
+def test_challenge_guard_and_negatives_do_not_match(
+    method: str, status: int, body: bytes, content_type: str, headers: dict[str, str]
+) -> None:
+    assert is_suspected_soft_block(method, status, body, content_type, headers) is False
+
+
+def test_challenge_marker_with_missing_content_type_still_matches() -> None:
+    assert is_suspected_soft_block("GET", 200, MARKERS["imperva"][1], None, {}) is True

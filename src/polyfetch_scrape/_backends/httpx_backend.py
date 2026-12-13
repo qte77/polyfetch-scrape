@@ -10,6 +10,7 @@ import httpx
 from polyfetch_scrape._backends import (
     FingerprintBlock,
     bounded_diagnostics,
+    has_challenge_header,
     is_success_status,
     is_suspected_soft_block,
     permanent_redirect_target,
@@ -94,7 +95,7 @@ def attempt(
         "body_excerpt": last.body_excerpt,
     }
     if last.soft_block:
-        msg = f"httpx fetch: empty 2xx body — suspected soft block: {url}"
+        msg = f"httpx fetch: suspected soft block (empty 2xx body or challenge page): {url}"
         raise FingerprintBlock(msg, **diag)
 
     detail = (
@@ -187,9 +188,9 @@ def _settle(
     if stream_to is not None:
         return _settle_streamed(http_resp, method, url, requested_url, user_agent, stream_to)
     resp = _to_response(http_resp, requested_url, user_agent, http_resp.content)
-    if is_suspected_soft_block(method, resp.status, resp.body, resp.content_type):
-        resp_headers, _ = bounded_diagnostics(resp.headers, resp.body)
-        return _Attempt(None, resp.status, None, None, resp_headers, None, soft_block=True)
+    if is_suspected_soft_block(method, resp.status, resp.body, resp.content_type, resp.headers):
+        resp_headers, excerpt = bounded_diagnostics(resp.headers, resp.body)
+        return _Attempt(None, resp.status, None, None, resp_headers, excerpt, soft_block=True)
     return _Attempt(resp, None, None)
 
 
@@ -204,6 +205,9 @@ def _settle_streamed(
     resp = _to_response(http_resp, requested_url, user_agent, b"")
     if not 200 <= resp.status < 300:  # an unfollowed 3xx: returned as-is, nothing saved (#260)
         return _Attempt(resp, None, None)
+    if has_challenge_header(resp.headers):  # a streamed body is never inspected for markers
+        resp_headers, _ = bounded_diagnostics(resp.headers, b"")
+        return _Attempt(None, resp.status, None, None, resp_headers, None, soft_block=True)
     saved = save_streamed_body(
         method, resp.status, resp.content_type, http_resp.iter_bytes(), stream_to, url
     )
