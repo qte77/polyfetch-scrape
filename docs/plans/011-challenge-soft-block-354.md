@@ -9,8 +9,9 @@ for the three lanes below.
 
 **How to run it:**
 
-1. There are three lanes. Each runs as its own subagent **in its own git worktree**,
-   branched from `origin/main`, all in parallel. Only lanes A and C write code; lane B is a
+1. There are three lanes. Each runs as its own subagent **in its own git worktree** under
+   `/home/vscode/wt/<repo>-<slug>` (never `.claude/worktrees/`; create it yourself and pass
+   the path, no tool-managed worktree isolation), branched from `origin/main`, all in parallel. Only lanes A and C write code; lane B is a
    read-only audit.
 2. Each coding lane works TDD (RED first, no network in `make test`), keeps `make validate`
    green, and opens **one signed PR** with a body that ends with the repo's AI attribution
