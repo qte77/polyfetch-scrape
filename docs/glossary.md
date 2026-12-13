@@ -66,7 +66,7 @@ A page a site shows instead of the content while it decides whether the client i
 
 ### Soft block
 
-A refusal dressed as a success: a `GET` that answers `2xx` (not `204`) with an empty body and an HTML or missing `Content-Type`, instead of a `403`. polyfetch treats it like a `403` and moves to the next [tier](#tier). See [Errors & exit codes](../USING.md#errors--exit-codes).
+A refusal dressed as a success: a `GET` that answers `2xx` (not `204`) with an HTML or missing `Content-Type` and either an empty body or a small (at most 32 KiB) challenge page, instead of a `403`. A challenge page is recognised by structure (a known response header, element id, meta-refresh query key or form action), never by words in the text. polyfetch treats it like a `403` and moves to the next [tier](#tier). See [Errors & exit codes](../USING.md#errors--exit-codes).
 
 ### Egress IP
 

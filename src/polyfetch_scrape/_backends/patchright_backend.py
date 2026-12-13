@@ -93,7 +93,7 @@ def attempt(
         "body_excerpt": last.body_excerpt,
     }
     if last.soft_block:
-        msg = f"patchright fetch: empty 2xx body — suspected soft block: {url}"
+        msg = f"patchright fetch: suspected soft block (empty 2xx body or challenge page): {url}"
         raise FingerprintBlock(msg, **diag)
 
     detail = (
@@ -595,9 +595,9 @@ def _run_page(
         body = _read_content(page, url, timeout_ms).encode("utf-8")
         all_headers = {str(k): str(v) for k, v in dict(response.all_headers()).items()}
         content_type = all_headers.get("content-type")
-        if is_suspected_soft_block("GET", status, body, content_type):
-            resp_headers, _ = bounded_diagnostics(all_headers, body)
-            return _Attempt(None, status, None, None, resp_headers, None, soft_block=True)
+        if is_suspected_soft_block("GET", status, body, content_type, all_headers):
+            resp_headers, excerpt = bounded_diagnostics(all_headers, body)
+            return _Attempt(None, status, None, None, resp_headers, excerpt, soft_block=True)
         screenshots = {s.name: capture_screenshot(page, s.target) or b"" for s in opts.screenshots}
         return _Attempt(
             Response(

@@ -11,6 +11,7 @@ from polyfetch_scrape._backends import FingerprintBlock, patchright_backend
 from polyfetch_scrape.errors import AuthRequired, BrowserCrashed, FetchError, GoneError, LegalBlock
 from polyfetch_scrape.render_options import RenderAction, RenderOptions, Screenshot
 from polyfetch_scrape.retry import RetryPolicy
+from tests._challenge_pages import MARKERS
 
 _IPHONE_13_DEVICE: dict[str, Any] = {
     "user_agent": "UA-iphone",
@@ -2837,3 +2838,29 @@ def test_fetch_attempt_installs_internal_guard_before_the_page_opens(
 
     names = [c[0] for c in context.mock_calls]
     assert names.index("route") < names.index("new_page")
+
+
+@pytest.mark.parametrize("name", sorted(MARKERS))
+def test_patchright_backend_challenge_page_raises_fingerprintblock_without_retry(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    status, body, headers = MARKERS[name]
+    page, _ = _make_pw_chain(
+        monkeypatch,
+        response_status=status,
+        response_headers={"content-type": "text/html", **headers},
+        page_content=body.decode(),
+    )
+
+    with pytest.raises(FingerprintBlock) as excinfo:
+        patchright_backend.attempt(
+            method="GET",
+            url="https://example.com",
+            headers=None,
+            timeout=5.0,
+            policy=RetryPolicy(max_attempts=3),
+        )
+
+    assert excinfo.value.status == status
+    assert "challenge page" in str(excinfo.value)
+    assert page.goto.call_count == 1

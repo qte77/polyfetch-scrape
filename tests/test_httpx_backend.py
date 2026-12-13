@@ -8,6 +8,7 @@ from polyfetch_scrape._backends import FingerprintBlock, httpx_backend
 from polyfetch_scrape.errors import AuthRequired, FetchError, GoneError, LegalBlock
 from polyfetch_scrape.retry import RETRY_AFTER_CAP_S, RetryPolicy
 from polyfetch_scrape.utils.http_ua import STABLE_USER_AGENT
+from tests._challenge_pages import MARKERS
 from tests.conftest import REAL_GETADDRINFO
 
 
@@ -674,3 +675,43 @@ def test_httpx_backend_forwards_raw_content_body() -> None:
     )
 
     assert route.calls.last.request.content == b"raw-bytes"
+
+
+@respx.mock
+@pytest.mark.parametrize("name", sorted(MARKERS))
+def test_httpx_backend_challenge_page_raises_fingerprintblock_without_retry(name: str) -> None:
+    status, body, headers = MARKERS[name]
+    url = "https://example.com/challenge"
+    route = respx.get(url).mock(
+        return_value=httpx.Response(
+            status, headers={"content-type": "text/html", **headers}, content=body
+        )
+    )
+
+    with pytest.raises(FingerprintBlock) as excinfo:
+        httpx_backend.attempt(
+            method="GET", url=url, headers=None, timeout=5.0, policy=RetryPolicy(max_attempts=3)
+        )
+
+    assert excinfo.value.status == status
+    assert "challenge page" in str(excinfo.value)
+    assert route.call_count == 1
+    assert excinfo.value.headers is not None
+    if body:
+        assert excinfo.value.body_excerpt is not None
+        assert len(excinfo.value.body_excerpt) <= 2048
+
+
+@respx.mock
+def test_httpx_backend_challenge_page_over_32kib_is_returned() -> None:
+    url = "https://example.com/big"
+    body = MARKERS["imperva"][1] + b"<!-- " + b"x" * (32 * 1024) + b" -->"
+    respx.get(url).mock(
+        return_value=httpx.Response(200, headers={"content-type": "text/html"}, content=body)
+    )
+
+    resp = httpx_backend.attempt(
+        method="GET", url=url, headers=None, timeout=5.0, policy=RetryPolicy(max_attempts=1)
+    )
+
+    assert resp.status == 200

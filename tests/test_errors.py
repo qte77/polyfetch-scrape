@@ -1,11 +1,16 @@
+import time
+
 import pytest
 
 from polyfetch_scrape._backends import (
     bounded_diagnostics,
+    has_challenge_header,
+    is_streamed_challenge,
     is_suspected_soft_block,
     raise_for_terminal_status,
 )
 from polyfetch_scrape.errors import AuthRequired, FetchError, GoneError, LegalBlock
+from tests._challenge_pages import MARKERS
 
 
 @pytest.mark.parametrize(
@@ -126,3 +131,142 @@ def test_is_suspected_soft_block_does_not_match(
     method: str, status: int, body: bytes, content_type: str | None
 ) -> None:
     assert is_suspected_soft_block(method, status, body, content_type) is False
+
+
+# --- #354 challenge pages: structural markers on a small 2xx HTML GET --------------------
+
+_HTML = "text/html; charset=utf-8"
+
+
+@pytest.mark.parametrize("name", sorted(MARKERS))
+def test_challenge_marker_is_a_suspected_soft_block(name: str) -> None:
+    status, body, headers = MARKERS[name]
+    assert is_suspected_soft_block("GET", status, body, _HTML, headers) is True
+
+
+def test_challenge_header_name_is_case_insensitive_and_value_exact() -> None:
+    assert has_challenge_header({"X-Amzn-Waf-Action": "challenge"}) is True
+    assert has_challenge_header({"x-amzn-waf-action": "CHALLENGE"}) is True
+    assert has_challenge_header({"x-amzn-waf-action": "captcha"}) is False
+    assert has_challenge_header({}) is False
+    assert has_challenge_header(None) is False
+
+
+def test_aws_container_needs_both_the_element_and_the_challenge_script() -> None:
+    only_container = b'<div id="challenge-container"></div>'
+    only_script = b'<script src="/x/challenge.js"></script>'
+    assert is_suspected_soft_block("GET", 202, only_container, _HTML, {}) is False
+    assert is_suspected_soft_block("GET", 202, only_script, _HTML, {}) is False
+
+
+_BIG = b"<!-- " + b"x" * (32 * 1024) + b" -->"
+
+
+@pytest.mark.parametrize(
+    ("method", "status", "body", "content_type", "headers"),
+    [
+        # a normal page that merely says "captcha": no word list
+        ("GET", 200, b"<html><p>Solve the captcha to continue</p></html>", _HTML, {}),
+        # an SPA shell
+        ("GET", 200, b'<div id="root"></div><script src="/app.js"></script>', _HTML, {}),
+        # marker inside a body over 32 KiB
+        ("GET", 200, MARKERS["imperva"][1] + _BIG, _HTML, {}),
+        ("GET", 202, MARKERS["aws_container"][1] + _BIG, _HTML, {}),
+        # JSON 202 (header marker or not)
+        ("GET", 202, b'{"a": 1}', "application/json", {}),
+        ("GET", 202, b"", "application/json", {"x-amzn-waf-action": "challenge"}),
+        # HEAD, 204, 403 with a marker
+        ("HEAD", 200, MARKERS["imperva"][1], _HTML, {}),
+        ("GET", 204, MARKERS["imperva"][1], _HTML, {}),
+        ("GET", 403, MARKERS["imperva"][1], _HTML, {}),
+        ("GET", 200, b"<p>fine</p>", _HTML, {"x-amzn-waf-action": "captcha"}),
+    ],
+)
+def test_challenge_guard_and_negatives_do_not_match(
+    method: str, status: int, body: bytes, content_type: str, headers: dict[str, str]
+) -> None:
+    assert is_suspected_soft_block(method, status, body, content_type, headers) is False
+
+
+def test_challenge_marker_with_missing_content_type_still_matches() -> None:
+    assert is_suspected_soft_block("GET", 200, MARKERS["imperva"][1], None, {}) is True
+
+
+def test_challenge_header_on_a_200_html_get_matches() -> None:
+    headers = {"x-amzn-waf-action": "challenge"}
+    assert is_suspected_soft_block("GET", 200, b"<html></html>", _HTML, headers) is True
+
+
+def test_aws_container_rule_needs_a_202() -> None:
+    assert is_suspected_soft_block("GET", 200, MARKERS["aws_container"][1], _HTML, {}) is False
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # unquoted attribute values
+        b"<html><form method=get action=/errors/validateCaptcha></form></html>",
+        b"<div id=challenge-container></div><script src=/x/challenge.js></script>",
+        b"<iframe id=sec-cpt-if src=/x></iframe>",
+        # single quotes, attribute order, query on the form action
+        b"<form action='/a/validateCaptcha?r=1' method='get'></form>",
+    ],
+)
+def test_challenge_markers_match_unquoted_and_reordered_attributes(body: bytes) -> None:
+    assert is_suspected_soft_block("GET", 202, body, _HTML, {}) is True
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # the marker id is only a prefix of the real id
+        b'<div id="interstitial-inprogress-banner"></div>',
+        # a data-* attribute, not the id / action / src itself
+        b'<iframe data-id="sec-cpt-if"></iframe>',
+        b'<form data-action="/x/validateCaptcha"></form>',
+        b'<div id="challenge-container"></div><script data-src="/x/challenge.js"></script>',
+        # the marker quoted in page text, outside any tag
+        b'<p>Embed it with id="sec-cpt-if" in your page.</p>',
+        # the action path does not end in /validateCaptcha
+        b'<form action="/validateCaptchaHelp"></form>',
+    ],
+)
+def test_challenge_markers_do_not_match_lookalikes(body: bytes) -> None:
+    assert is_suspected_soft_block("GET", 202, body, _HTML, {}) is False
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"<form " * 5000,
+        b"<script " * 4000,
+        b"<meta " * 5000,
+        b"<a " * 10000,
+    ],
+)
+def test_challenge_markers_stay_fast_on_a_hostile_32k_body(body: bytes) -> None:
+    start = time.perf_counter()
+    assert is_suspected_soft_block("GET", 202, body[: 32 * 1024], _HTML, {}) is False
+    assert time.perf_counter() - start < 0.25
+
+
+_AWS = {"x-amzn-waf-action": "challenge"}
+
+
+@pytest.mark.parametrize(
+    ("method", "status", "content_type", "headers", "expected"),
+    [
+        ("GET", 202, _HTML, _AWS, True),
+        ("GET", 200, None, _AWS, True),
+        # same guard as the buffered check
+        ("HEAD", 200, _HTML, _AWS, False),
+        ("GET", 204, _HTML, _AWS, False),
+        ("GET", 202, "application/json", _AWS, False),
+        ("GET", 403, _HTML, _AWS, False),
+        ("GET", 202, _HTML, {}, False),
+    ],
+)
+def test_is_streamed_challenge_applies_the_soft_block_guard(
+    method: str, status: int, content_type: str | None, headers: dict[str, str], expected: bool
+) -> None:
+    assert is_streamed_challenge(method, status, content_type, headers) is expected

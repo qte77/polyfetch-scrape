@@ -34,6 +34,7 @@ from polyfetch_scrape.client import fetch
 from polyfetch_scrape.errors import FetchError
 from polyfetch_scrape.response import Response
 from polyfetch_scrape.retry import RetryPolicy
+from tests._challenge_pages import MARKERS
 from tests.conftest import REAL_GETADDRINFO
 
 # 3 chunks of 64 KiB: large enough that both clients yield it in more than one piece.
@@ -42,26 +43,31 @@ _ONE = RetryPolicy(max_attempts=1)
 _TWO = RetryPolicy(max_attempts=2, backoff_initial=0.0)
 
 
+_STATIC_ROUTES: dict[str, tuple[int, str, bytes, dict[str, str]]] = {
+    "/ok": (200, "application/zip", _PAYLOAD, {}),
+    "/empty-html": (200, "text/html", b"", {}),
+    "/aws-challenge": (202, "text/html", b"<html></html>", {"x-amzn-waf-action": "challenge"}),
+    "/aws-header-json": (202, "application/json", b'{"a": 1}', {"x-amzn-waf-action": "challenge"}),
+    "/body-marker": (200, "text/html", MARKERS["imperva"][1], {}),
+    "/empty-json": (200, "application/json", b"", {}),
+    "/error": (500, "text/plain", b"boom" * 4096, {}),
+    "/forbidden": (403, "text/plain", b"blocked", {}),
+}
+
+
 class _Handler(http.server.BaseHTTPRequestHandler):
     requests: int = 0  # GETs served this test (reset by the base_url fixture)
 
     def do_GET(self) -> None:
         type(self).requests += 1
-        if self.path == "/ok":
-            self._send(200, "application/zip", _PAYLOAD)
-        elif self.path == "/empty-html":
-            self._send(200, "text/html", b"")
-        elif self.path == "/empty-json":
-            self._send(200, "application/json", b"")
-        elif self.path == "/error":
-            self._send(500, "text/plain", b"boom" * 4096)
+        if self.path in _STATIC_ROUTES:
+            status, content_type, body, extra = _STATIC_ROUTES[self.path]
+            self._send(status, content_type, body, extra)
         elif self.path == "/redirect":
             self.send_response(302)
             self.send_header("Location", "/ok")
             self.send_header("Content-Length", "0")
             self.end_headers()
-        elif self.path == "/forbidden":
-            self._send(403, "text/plain", b"blocked")
         elif self.path == "/not-modified":
             self.send_response(304)
             self.end_headers()
@@ -105,9 +111,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.flush()
             self.close_connection = True
 
-    def _send(self, status: int, content_type: str, body: bytes) -> None:
+    def _send(
+        self, status: int, content_type: str, body: bytes, extra: dict[str, str] | None = None
+    ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
+        for name, value in (extra or {}).items():
+            self.send_header(name, value)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -296,6 +306,50 @@ def test_stream_to_empty_html_2xx_is_still_a_soft_block(
         )
 
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("attempt", "kwargs"),
+    [(httpx_backend.attempt, {}), (curl_backend.attempt, {"browser": "chrome"})],
+)
+def test_stream_to_aws_challenge_header_is_a_soft_block_and_saves_nothing(
+    base_url: str, tmp_path: Path, attempt: object, kwargs: dict[str, str]
+) -> None:
+    target = tmp_path / "page.html"
+
+    with pytest.raises(FingerprintBlock) as excinfo:
+        attempt(  # type: ignore[operator]
+            "GET", f"{base_url}/aws-challenge", None, 5.0, _ONE, stream_to=target, **kwargs
+        )
+
+    assert excinfo.value.status == 202
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("tier", ["httpx", "curl_cffi"])
+def test_stream_to_challenge_header_on_json_is_saved_not_a_soft_block(
+    base_url: str, tmp_path: Path, tier: str
+) -> None:
+    # The streamed header check uses the same GET + 2xx + HTML guard as a buffered body.
+    target = tmp_path / "data.json"
+
+    resp = fetch(f"{base_url}/aws-header-json", tier=tier, stream_to=target, retry=_ONE)  # type: ignore[arg-type]
+
+    assert resp.saved_to == target
+    assert target.read_bytes() == b'{"a": 1}'
+
+
+@pytest.mark.parametrize("tier", ["httpx", "curl_cffi"])
+def test_stream_to_body_marker_page_is_saved_as_documented(
+    base_url: str, tmp_path: Path, tier: str
+) -> None:
+    # A streamed body is never inspected for markers (only the header is), so it is saved.
+    target = tmp_path / "page.html"
+
+    resp = fetch(f"{base_url}/body-marker", tier=tier, stream_to=target, retry=_ONE)  # type: ignore[arg-type]
+
+    assert resp.saved_to == target
+    assert target.read_bytes() == MARKERS["imperva"][1]
 
 
 @pytest.mark.parametrize("tier", ["httpx", "curl_cffi"])

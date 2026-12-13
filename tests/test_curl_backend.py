@@ -9,6 +9,7 @@ from curl_cffi.const import CurlOpt
 from polyfetch_scrape._backends import FingerprintBlock, curl_backend
 from polyfetch_scrape.errors import AuthRequired, FetchError, GoneError, LegalBlock
 from polyfetch_scrape.retry import RetryPolicy
+from tests._challenge_pages import MARKERS
 
 
 @pytest.fixture(autouse=True)
@@ -686,3 +687,27 @@ def test_curl_backend_forwards_raw_content_as_data(monkeypatch: pytest.MonkeyPat
     kwargs = session_cls.return_value.request.call_args.kwargs
     assert kwargs["data"] == b"raw-bytes"
     assert kwargs["json"] is None
+
+
+@pytest.mark.parametrize("name", sorted(MARKERS))
+def test_curl_backend_challenge_page_raises_fingerprintblock_without_retry(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    status, body, headers = MARKERS[name]
+    fake = _fake_response(
+        status=status, body=body, headers={"content-type": "text/html", **headers}
+    )
+    session_cls = _install_session(monkeypatch, return_value=fake)
+
+    with pytest.raises(FingerprintBlock) as excinfo:
+        curl_backend.attempt(
+            method="GET",
+            url="https://example.com",
+            headers=None,
+            timeout=5.0,
+            policy=RetryPolicy(max_attempts=3),
+        )
+
+    assert excinfo.value.status == status
+    assert "challenge page" in str(excinfo.value)
+    assert session_cls.return_value.request.call_count == 1
