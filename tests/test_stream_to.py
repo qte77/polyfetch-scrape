@@ -47,6 +47,7 @@ _STATIC_ROUTES: dict[str, tuple[int, str, bytes, dict[str, str]]] = {
     "/ok": (200, "application/zip", _PAYLOAD, {}),
     "/empty-html": (200, "text/html", b"", {}),
     "/aws-challenge": (202, "text/html", b"<html></html>", {"x-amzn-waf-action": "challenge"}),
+    "/aws-header-json": (202, "application/json", b'{"a": 1}', {"x-amzn-waf-action": "challenge"}),
     "/body-marker": (200, "text/html", MARKERS["imperva"][1], {}),
     "/empty-json": (200, "application/json", b"", {}),
     "/error": (500, "text/plain", b"boom" * 4096, {}),
@@ -323,6 +324,19 @@ def test_stream_to_aws_challenge_header_is_a_soft_block_and_saves_nothing(
 
     assert excinfo.value.status == 202
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("tier", ["httpx", "curl_cffi"])
+def test_stream_to_challenge_header_on_json_is_saved_not_a_soft_block(
+    base_url: str, tmp_path: Path, tier: str
+) -> None:
+    # The streamed header check uses the same GET + 2xx + HTML guard as a buffered body.
+    target = tmp_path / "data.json"
+
+    resp = fetch(f"{base_url}/aws-header-json", tier=tier, stream_to=target, retry=_ONE)  # type: ignore[arg-type]
+
+    assert resp.saved_to == target
+    assert target.read_bytes() == b'{"a": 1}'
 
 
 @pytest.mark.parametrize("tier", ["httpx", "curl_cffi"])

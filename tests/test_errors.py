@@ -1,8 +1,11 @@
+import time
+
 import pytest
 
 from polyfetch_scrape._backends import (
     bounded_diagnostics,
     has_challenge_header,
+    is_streamed_challenge,
     is_suspected_soft_block,
     raise_for_terminal_status,
 )
@@ -187,3 +190,83 @@ def test_challenge_guard_and_negatives_do_not_match(
 
 def test_challenge_marker_with_missing_content_type_still_matches() -> None:
     assert is_suspected_soft_block("GET", 200, MARKERS["imperva"][1], None, {}) is True
+
+
+def test_challenge_header_on_a_200_html_get_matches() -> None:
+    headers = {"x-amzn-waf-action": "challenge"}
+    assert is_suspected_soft_block("GET", 200, b"<html></html>", _HTML, headers) is True
+
+
+def test_aws_container_rule_needs_a_202() -> None:
+    assert is_suspected_soft_block("GET", 200, MARKERS["aws_container"][1], _HTML, {}) is False
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # unquoted attribute values
+        b"<html><form method=get action=/errors/validateCaptcha></form></html>",
+        b"<div id=challenge-container></div><script src=/x/challenge.js></script>",
+        b"<iframe id=sec-cpt-if src=/x></iframe>",
+        # single quotes, attribute order, query on the form action
+        b"<form action='/a/validateCaptcha?r=1' method='get'></form>",
+    ],
+)
+def test_challenge_markers_match_unquoted_and_reordered_attributes(body: bytes) -> None:
+    assert is_suspected_soft_block("GET", 202, body, _HTML, {}) is True
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # the marker id is only a prefix of the real id
+        b'<div id="interstitial-inprogress-banner"></div>',
+        # a data-* attribute, not the id / action / src itself
+        b'<iframe data-id="sec-cpt-if"></iframe>',
+        b'<form data-action="/x/validateCaptcha"></form>',
+        b'<div id="challenge-container"></div><script data-src="/x/challenge.js"></script>',
+        # the marker quoted in page text, outside any tag
+        b'<p>Embed it with id="sec-cpt-if" in your page.</p>',
+        # the action path does not end in /validateCaptcha
+        b'<form action="/validateCaptchaHelp"></form>',
+    ],
+)
+def test_challenge_markers_do_not_match_lookalikes(body: bytes) -> None:
+    assert is_suspected_soft_block("GET", 202, body, _HTML, {}) is False
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"<form " * 5000,
+        b"<script " * 4000,
+        b"<meta " * 5000,
+        b"<a " * 10000,
+    ],
+)
+def test_challenge_markers_stay_fast_on_a_hostile_32k_body(body: bytes) -> None:
+    start = time.perf_counter()
+    assert is_suspected_soft_block("GET", 202, body[: 32 * 1024], _HTML, {}) is False
+    assert time.perf_counter() - start < 0.25
+
+
+_AWS = {"x-amzn-waf-action": "challenge"}
+
+
+@pytest.mark.parametrize(
+    ("method", "status", "content_type", "headers", "expected"),
+    [
+        ("GET", 202, _HTML, _AWS, True),
+        ("GET", 200, None, _AWS, True),
+        # same guard as the buffered check
+        ("HEAD", 200, _HTML, _AWS, False),
+        ("GET", 204, _HTML, _AWS, False),
+        ("GET", 202, "application/json", _AWS, False),
+        ("GET", 403, _HTML, _AWS, False),
+        ("GET", 202, _HTML, {}, False),
+    ],
+)
+def test_is_streamed_challenge_applies_the_soft_block_guard(
+    method: str, status: int, content_type: str | None, headers: dict[str, str], expected: bool
+) -> None:
+    assert is_streamed_challenge(method, status, content_type, headers) is expected

@@ -116,27 +116,35 @@ def bounded_diagnostics(
 # (an AWS WAF response header, element ids, a meta-refresh query key, a form action path),
 # never by words in the text. Deliberately narrow (YAGNI): 204 (legitimately empty), HEAD/other
 # methods, non-2xx, a non-HTML content type (application/json, text/plain, ...) and a body over
-# ``_CHALLENGE_MAX_BYTES`` never match.
+# ``_CHALLENGE_MAX_BYTES`` never match. Markers are matched inside a tag only, on the
+# attribute itself (``data-id`` / ``data-action`` / ``data-src`` don't count), quoted or not.
+# An in-tag scan stops at the next ``<`` (and after 1024 characters), so scans from successive
+# tags never overlap and a hostile 32 KiB body (``"<form " * n``) stays linear, not quadratic.
 _HTML_MEDIA_TYPE = "text/html"
 _CHALLENGE_MAX_BYTES = 32 * 1024
 _CHALLENGE_HEADER = "x-amzn-waf-action"  # AWS WAF Challenge action: this header = "challenge"
 _CHALLENGE_HEADER_VALUE = "challenge"
 
+_IN_TAG = r"[^<>]{0,1024}"  # the rest of the tag before the attribute, bounded
+_VALUE_END = r"""(?=["'\s>?#])"""  # the attribute value (or its path) ends here
+
 _CHALLENGE_BODY_MARKERS = tuple(
     re.compile(pattern, re.IGNORECASE)
     for pattern in (
         # Akamai Bot Manager: meta refresh whose target carries a ``bm-verify`` query key
-        r"""<meta\b(?=[^>]*http-equiv\s*=\s*["']?refresh)[^>]*[?&;]bm-verify=""",
+        rf"""<meta\b(?={_IN_TAG}\shttp-equiv\s*=\s*["']?refresh){_IN_TAG}[?&;]bm-verify=""",
         # Akamai sec-cpt, Imperva: a known element id
-        r"""\bid\s*=\s*["']?(?:sec-cpt-if|interstitial-inprogress)\b""",
+        rf"""<\w{_IN_TAG}\sid\s*=\s*["']?(?:sec-cpt-if|interstitial-inprogress){_VALUE_END}""",
         # captcha form: the form action path ends in /validateCaptcha
-        r"""<form\b[^>]*\baction\s*=\s*["'][^"'?#]*/validateCaptcha(?:[?#][^"']*)?["']""",
+        rf"""<form\b{_IN_TAG}\saction\s*=\s*["']?[^"'\s>?#]*/validateCaptcha{_VALUE_END}""",
     )
 )
 # AWS WAF challenge served without its response header: 202 + container id + challenge.js
-_AWS_CONTAINER = re.compile(r"""\bid\s*=\s*["']?challenge-container\b""", re.IGNORECASE)
+_AWS_CONTAINER = re.compile(
+    rf"""<\w{_IN_TAG}\sid\s*=\s*["']?challenge-container{_VALUE_END}""", re.IGNORECASE
+)
 _AWS_SCRIPT = re.compile(
-    r"""<script\b[^>]*\bsrc\s*=\s*["'][^"'?#]*/challenge\.js(?:[?#][^"']*)?["']""",
+    rf"""<script\b{_IN_TAG}\ssrc\s*=\s*["']?[^"'\s>?#]*/challenge\.js{_VALUE_END}""",
     re.IGNORECASE,
 )
 
@@ -158,6 +166,29 @@ def _has_challenge_body(status: int, body: bytes) -> bool:
     return status == 202 and bool(_AWS_CONTAINER.search(text) and _AWS_SCRIPT.search(text))
 
 
+def _passes_soft_block_guard(method: str, status: int, content_type: str | None) -> bool:
+    """GET + 2xx (not 204) + HTML-or-absent Content-Type: the only responses ever checked."""
+    if method.upper() != "GET":
+        return False
+    if status == 204 or not (200 <= status < 300):
+        return False
+    if content_type is None:
+        return True
+    return content_type.split(";", 1)[0].strip().lower() == _HTML_MEDIA_TYPE
+
+
+def is_streamed_challenge(
+    method: str, status: int, content_type: str | None, headers: Mapping[str, str] | None
+) -> bool:
+    """The ``stream_to`` form of the challenge check, run before the body is saved.
+
+    A streamed body is never inspected, so only the AWS WAF challenge header can match, under
+    the same guard as :func:`is_suspected_soft_block`; the 32 KiB cap can't apply (the size
+    is unknown until saved).
+    """
+    return _passes_soft_block_guard(method, status, content_type) and has_challenge_header(headers)
+
+
 def is_suspected_soft_block(
     method: str,
     status: int,
@@ -168,16 +199,10 @@ def is_suspected_soft_block(
     """True for a GET + 2xx (not 204) + HTML-or-absent Content-Type that is empty or a challenge.
 
     A challenge page is a body of at most 32 KiB holding a structural marker, or a response
-    carrying the AWS WAF challenge header (#354).
+    carrying the AWS WAF challenge header (#354). Over 32 KiB nothing matches, header included.
     """
-    if method.upper() != "GET":
+    if not _passes_soft_block_guard(method, status, content_type):
         return False
-    if status == 204 or not (200 <= status < 300):
-        return False
-    if content_type is not None:
-        media_type = content_type.split(";", 1)[0].strip().lower()
-        if media_type != _HTML_MEDIA_TYPE:
-            return False
     if not body:
         return True
     if len(body) > _CHALLENGE_MAX_BYTES:

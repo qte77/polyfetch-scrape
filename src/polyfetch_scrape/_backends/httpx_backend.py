@@ -10,7 +10,7 @@ import httpx
 from polyfetch_scrape._backends import (
     FingerprintBlock,
     bounded_diagnostics,
-    has_challenge_header,
+    is_streamed_challenge,
     is_success_status,
     is_suspected_soft_block,
     permanent_redirect_target,
@@ -205,7 +205,7 @@ def _settle_streamed(
     resp = _to_response(http_resp, requested_url, user_agent, b"")
     if not 200 <= resp.status < 300:  # an unfollowed 3xx: returned as-is, nothing saved (#260)
         return _Attempt(resp, None, None)
-    if has_challenge_header(resp.headers):  # a streamed body is never inspected for markers
+    if is_streamed_challenge(method, resp.status, resp.content_type, resp.headers):
         resp_headers, _ = bounded_diagnostics(resp.headers, b"")
         return _Attempt(None, resp.status, None, None, resp_headers, None, soft_block=True)
     saved = save_streamed_body(
