@@ -77,6 +77,19 @@ Both 403 rows carry a *browser* User-Agent, so the block does not key on the UA 
 | `www.idealista.com` | `403` | `server: cloudflare`, no `cf-mitigated` | a `403` without the challenge header; the headers don't show whether Cloudflare or the site issued it. The reader's page was titled "Just a moment...", so the two clients likely met different responses |
 | `www.zoominfo.com` | `200` | `server: cloudflare` | `curl` got a `200` (body not checked); the vendor behind the reader's denial page was not identified |
 
+**Session probe: small 2xx challenge pages (2026-12-13, [#354](https://github.com/qte77/polyfetch-scrape/issues/354)):** eleven small `2xx` pages from the #368 run were fetched again, one GET each. All reproduced their earlier status and size. The structural markers polyfetch now matches (see [USING.md](../USING.md#errors--exit-codes)), by vendor, with how each was established:
+
+| Vendor | Marker | Basis |
+|---|---|---|
+| AWS WAF | response header `x-amzn-waf-action: challenge` (status `202`) | vendor-documented: [CAPTCHA and Challenge action behavior](https://docs.aws.amazon.com/waf/latest/developerguide/waf-captcha-and-challenge-actions.html), read 2026-12-13 |
+| AWS WAF, header absent | `202` + element `id="challenge-container"` + a `<script src>` ending in `/challenge.js` | observed, 1 page |
+| Akamai Bot Manager | `<meta http-equiv="refresh">` whose target carries the query key `bm-verify=` | observed only, 1 page |
+| Akamai | element `id="sec-cpt-if"` | observed only, 1 page |
+| Imperva | element `id="interstitial-inprogress"` | observed only, 1 page |
+| (a retailer's captcha form) | `<form action>` ending in `/validateCaptcha` | observed only, 1 page |
+
+Three of the eleven carry no stable marker (two block pages served as `200` with site-specific markup, one obfuscated loader) and stay uncovered. Full-chain re-run with the markers in place (one attempt per tier, observed once from Codespace egress, 2026-12-13): 8 of 11 left the httpx tier; 3 still came back from httpx as `200` (the uncovered ones). Of the 8, 5 raised `FingerprintBlock` at the last tier, 2 got a real `403` from Patchright, 1 got a terminal `401`. By vendor: AWS WAF 5 (4 `FingerprintBlock`, 1 `403`), Incapsula 1 (`401`), Akamai 4 (1 `FingerprintBlock`, 1 `403`, 2 pass on httpx), one further uncovered vendor 1 (pass on httpx). Point-in-time; sites change their pages, so re-run before relying on it.
+
 **Takeaways (with first-party citations):**
 
 - **A User-Agent swap alone is not enough when a site fingerprints the client independently of the UA.** `www.hamiltoncompany.com` (above) `403`s a hand-rolled `curl` that already carries a *browser* UA + browser `Accept`/`Referer`, yet returns `200` to polyfetch's `curl_cffi` tier — same UA class, different TLS/client profile. This is the concrete rationale for the TLS-impersonation tier over header-spoofing alone: `curl_cffi` replays a real browser's TLS/JA3 handshake, which header edits cannot ([curl_cffi README](https://github.com/lexiforest/curl_cffi#requests-like)). Answers [#39](https://github.com/qte77/polyfetch-scrape/issues/39).
