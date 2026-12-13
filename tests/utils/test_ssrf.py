@@ -506,12 +506,24 @@ def _force_all_global(monkeypatch: pytest.MonkeyPatch) -> None:
         "192.0.0.255",  # top of 192.0.0.0/24
         "[3fff:fff:ffff::1]",  # top of 3fff::/20
         "[64:ff9b:1:ffff::1]",  # top of 64:ff9b:1::/48
+        # Called global by every CPython checked, 3.11 to 3.14 (#364):
+        "[5f00::1]",  # SRv6 SIDs (RFC 9602)
+        "[5f00:ffff:ffff:ffff:ffff:ffff:ffff:ffff]",  # top of 5f00::/16
+        "[100:0:0:1::1]",  # dummy IPv6 prefix (RFC 9780)
+        "[100:0:0:1:ffff:ffff:ffff:ffff]",  # top of 100:0:0:1::/64
+        "[::127.0.0.1]",  # IPv4-compatible (deprecated), embeds 127.0.0.1
+        "[::a9fe:a9fe]",  # IPv4-compatible, embeds 169.254.169.254
+        "[::5db8:d822]",  # IPv4-compatible with a public IPv4: the whole ::/96 is blocked
+        "[::ffff:0:7f00:1]",  # IPv4-translated (SIIT), embeds 127.0.0.1
+        "[::ffff:0:5db8:d822]",  # IPv4-translated with a public IPv4: whole range blocked
+        "[fec0::1]",  # site-local (deprecated)
+        "[feff:ffff::1]",  # top of fec0::/10
     ],
 )
-def test_ranges_global_on_older_python_are_internal_on_any_python(
+def test_listed_ranges_are_internal_even_when_called_global(
     monkeypatch: pytest.MonkeyPatch, host: str
 ) -> None:
-    # CPython 3.11.9's tables call these global (#362). Make the interpreter call
+    # Some Python builds call these global (#362, #364). Make the interpreter call
     # every address global: the guard must still block them.
     _force_all_global(monkeypatch)
 
@@ -519,11 +531,24 @@ def test_ranges_global_on_older_python_are_internal_on_any_python(
         check_ssrf(f"http://{host}/", seed_is_internal=False)
 
 
-@pytest.mark.parametrize("host", ["192.0.1.1", "[3fff:1000::1]", "[64:ff9b:2::1]", "[2003::1]"])
+@pytest.mark.parametrize(
+    "host",
+    [
+        "192.0.1.1",
+        "[3fff:1000::1]",
+        "[64:ff9b:2::1]",
+        "[2003::1]",
+        "[5f01::1]",  # above 5f00::/16
+        "[100:0:0:2::1]",  # above 100:0:0:1::/64
+        "[::1:0:0:1]",  # above ::/96
+        "[::ffff:1:0:1]",  # above ::ffff:0:0:0/96
+        "[febf:ffff::1]",  # below fec0::/10 (top of link-local; is_global is forced here)
+    ],
+)
 def test_neighbours_of_the_listed_ranges_stay_external(
     monkeypatch: pytest.MonkeyPatch, host: str
 ) -> None:
-    # Just outside each listed range: the extra list must not over-reach (#362).
+    # Just outside each listed range: the extra list must not over-reach (#362, #364).
     _force_all_global(monkeypatch)
 
     check_ssrf(f"http://{host}/", seed_is_internal=False)  # must not raise
