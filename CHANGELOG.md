@@ -13,6 +13,41 @@ Per-PR changes are staged as [scriv](https://scriv.readthedocs.io/) fragments in
 
 <!-- scriv-insert-here -->
 
+## [0.13.0] - 2026-12-14
+
+### Added
+
+- Docs: the embedded-video recipe in `docs/scripting.md` now says to try yt-dlp first (`uvx yt-dlp -O url "<page-url>"`; not a dependency), and adds a HAR step for players that use a `blob:` source, where the manifest URL appears only as a network request (#282). USING.md points to it.
+
+- Docs: USING.md "Bot checks and challenges" gains two recipes for when every tier fails, with no code change: fetching through a reader URL you choose (Jina Reader, `https://r.jina.ai/<url>`, with its 20-a-minute keyless limit, its `200`-wrapped challenge pages and its cache), and a short wrapper that hands a blocked URL to a hosted vendor client you pick, while keeping the terminal errors (`401`/`407`, `404`/`410`, `451`) out. Both return the service's copy, not the origin's bytes (#366 step 1).
+
+- `docs/glossary.md`: plain definitions of 22 terms the docs use (tier, curl_cffi, JA3, CDP, isolated world, soft block, storage state, SSRF and more), each pointing to where polyfetch handles it. USING.md links each term on first use; README links the page under References.
+
+### Changed
+
+- CI: a new push to a pull request now cancels that PR's older Test, Lint MD and Links, and Docker runs, so superseded commits stop using runner time. Scheduled and manual runs are never cancelled. The Test job also gets a 15-minute timeout.
+
+- Docs: USING.md "Bot checks and challenges" now waits for the real page's content (`--wait-for-selector`) instead of a vendor's challenge title, which works whatever the vendor; the "Just a moment..." title check stays as the Cloudflare example. It names Cloudflare's `cf-mitigated: challenge` header as the way to recognise its challenge, and says a challenge depends on the client and egress IP, so test from the host that will run the job. `docs/scraping-landscape.md` records the 2026-12-12 probe behind that.
+
+- A small (at most 32 KiB) 2xx challenge page on a `GET` is now a suspected soft block, like an empty 2xx body: it escalates to the next tier, and the last tier (or a pinned `--tier`) raises `FingerprintBlock` instead of returning the page. A page is recognised by structure only: the AWS WAF `x-amzn-waf-action: challenge` header, the AWS challenge container and `challenge.js`, an Akamai `bm-verify=` meta refresh, the Akamai `sec-cpt-if` and Imperva `interstitial-inprogress` element ids, and a `/validateCaptcha` form action. On by default, no flag; with `stream_to` only the header is checked ([#354](https://github.com/qte77/polyfetch-scrape/issues/354)).
+
+- The `read_only` and `block_internal` guards abort requests with `net::ERR_BLOCKED_BY_CLIENT` instead of the default `net::ERR_FAILED`, so their blocks are distinguishable from network failures, including in `network_failures` ([#392](https://github.com/qte77/polyfetch-scrape/issues/392)).
+
+### Fixed
+
+- Docs: USING.md, `docs/scripting.md` and AGENT_LEARNINGS.md said page-script globals can't be read through `page.evaluate` on the browser tier. They can: Patchright's `isolated_context=False` runs the call in the page's main world. The docs now show it and say why the isolated default stays the norm.
+
+- The weekly Canonical probe had failed every run since 2026-10-05: the unit tests' DNS stub, which replaces `socket.getaddrinfo` for the whole test run, also applied to the real-network e2e tests, so they connected to the stub address and timed out. e2e tests now use the real resolver; unit tests still never resolve real names.
+- The probe now runs under `xvfb-run -a`, so the headed-launch e2e test runs instead of skipping for lack of a display. `test_fingerprint_report_matches_main_world_native_getters`, which had never run in CI, read the window size while the page was still loading and failed intermittently; it now reads it at the same moment as the report.
+
+- On the httpx tier, a certificate verification failure (self-signed, expired or wrong host) now raises a plain `FetchError` at the first attempt and ends the chain. Before, it was retried, classed as a `FingerprintBlock` and escalated to curl_cffi, which rejects the same certificate. TLS handshake errors still escalate as before ([#393](https://github.com/qte77/polyfetch-scrape/issues/393)).
+
+- Patchright tier: a navigation that fails with a network error, a download or a guard block is now a plain `FetchError`, chained to the Patchright error, instead of the raw Patchright `Error` escaping `fetch()` ([#392](https://github.com/qte77/polyfetch-scrape/issues/392)). A network error (`net::ERR_*`) is retried like a navigation timeout. A URL that starts a file download, or a navigation the `read_only` / `block_internal` guard blocked, fails at once. `render_session` raises the same `FetchError` when its first navigation fails.
+
+### Security
+
+- The SSRF guard now blocks five IPv6 ranges that Python's `is_global` calls global on every version checked (3.11, 3.12, 3.13 and 3.14): SRv6 SIDs `5f00::/16`, the dummy prefix `100:0:0:1::/64`, site-local `fec0::/10`, and the two obsolete forms that embed an IPv4 address, IPv4-compatible `::/96` and IPv4-translated `::ffff:0:0:0/96`. The two IPv4-embedding ranges are blocked whole, whatever IPv4 they carry (#364).
+
 ## [0.12.0] - 2026-12-11
 
 ### Added
