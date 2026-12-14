@@ -3,8 +3,8 @@
 Each backend exposes an ``attempt(...)`` callable that returns a Response on
 success, raises FingerprintBlock when it suspects TLS / anti-bot is the cause
 of failure — a 403, a TLS handshake error (not a rejected certificate, #393, nor a
-server that doesn't speak TLS, #399), or a
-suspected soft block (#237, #354: an empty 2xx body or a small challenge page, see
+server that doesn't speak TLS, #399), or a suspected soft block (#237, #354: an
+empty 2xx body or a small challenge page, see
 ``is_suspected_soft_block``) — so the next backend should be tried, raises a typed
 terminal error (AuthRequired / GoneError / LegalBlock) on a non-retryable terminal
 status, or raises FetchError for any other terminal failure after exhausting retries.

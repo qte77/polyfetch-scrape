@@ -124,9 +124,9 @@ def _final_transport_failure(last: _Attempt) -> str | None:
     if exc is None:
         return None
     if _is_cert_verify_error(exc):
-        return "server certificate verification failed"  # 393
+        return "server certificate verification failed"  # #393
     if is_not_tls_answer(exc):
-        return NOT_TLS_ANSWER  # 399
+        return NOT_TLS_ANSWER  # #399
     return None
 
 
@@ -148,9 +148,8 @@ def _raise_failure(last: _Attempt, url: str, policy: RetryPolicy) -> NoReturn:
     )
     final = _final_transport_failure(last)
     if final is not None:
-        raise FetchError(
-            f"httpx fetch: {final} ({detail}): {url}", **diag
-        ) from last.transport_error
+        msg = f"httpx fetch: {final} ({detail}): {url}"
+        raise FetchError(msg, **diag) from last.transport_error
 
     msg = f"httpx fetch failed after {policy.max_attempts} attempts ({detail}): {url}"
     if last.retry_status in _FINGERPRINT_STATUSES or (
