@@ -257,6 +257,35 @@ def test_httpx_backend_cert_verify_failure_detected_from_chained_ssl_error(
 
 
 @respx.mock
+def test_httpx_backend_wrong_version_number_ends_at_once_without_escalation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#399: WRONG_VERSION_NUMBER means the far end isn't speaking TLS (plain HTTP on an
+    https:// URL, a cleartext proxy). No fingerprint gets past that, so it is a plain
+    FetchError at the first attempt, not a FingerprintBlock. Text as Python 3.11 and 3.14
+    gave it on a loopback probe (2026-12-14)."""
+    slept: list[float] = []
+    monkeypatch.setattr(
+        "polyfetch_scrape._backends.httpx_backend.time.sleep", lambda s: slept.append(s)
+    )
+    url = "https://example.com/cleartext"
+    route = respx.get(url).mock(
+        side_effect=httpx.ConnectError(
+            "[SSL: WRONG_VERSION_NUMBER] wrong version number (_ssl.c:1082)"
+        )
+    )
+
+    with pytest.raises(FetchError, match="did not answer with TLS") as excinfo:
+        httpx_backend.attempt(
+            method="GET", url=url, headers=None, timeout=5.0, policy=RetryPolicy(max_attempts=3)
+        )
+
+    assert type(excinfo.value) is FetchError
+    assert route.call_count == 1
+    assert slept == []
+
+
+@respx.mock
 def test_httpx_backend_does_not_block_on_generic_connect_error() -> None:
     """A non-TLS transport error is a normal failure, not a fingerprint signal."""
     from polyfetch_scrape.errors import FetchError

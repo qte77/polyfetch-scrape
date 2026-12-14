@@ -2,8 +2,9 @@
 
 Each backend exposes an ``attempt(...)`` callable that returns a Response on
 success, raises FingerprintBlock when it suspects TLS / anti-bot is the cause
-of failure — a 403, a TLS handshake error (not a rejected certificate, #393), or a
-suspected soft block (#237, #354: an empty 2xx body or a small challenge page, see
+of failure — a 403, a TLS handshake error (not a rejected certificate, #393, nor a
+server that doesn't speak TLS, #399), or a suspected soft block (#237, #354: an
+empty 2xx body or a small challenge page, see
 ``is_suspected_soft_block``) — so the next backend should be tried, raises a typed
 terminal error (AuthRequired / GoneError / LegalBlock) on a non-retryable terminal
 status, or raises FetchError for any other terminal failure after exhausting retries.
@@ -17,6 +18,23 @@ from polyfetch_scrape.errors import AuthRequired, FetchError, GoneError, LegalBl
 
 class FingerprintBlock(FetchError):  # noqa: N818 — control-flow sentinel, never surfaced to callers
     """Signal to the orchestrator that the next backend should be tried."""
+
+
+# #399: OpenSSL (httpx, "[SSL: WRONG_VERSION_NUMBER]") and BoringSSL (curl_cffi, curl error 35
+# "...:WRONG_VERSION_NUMBER") both name it so.
+NOT_TLS_ANSWER = (
+    "the server did not answer with TLS (WRONG_VERSION_NUMBER: plain HTTP on an https:// URL, "
+    "or a cleartext proxy?)"
+)
+
+
+def is_not_tls_answer(exc: BaseException) -> bool:
+    """The TLS handshake read a reply that isn't TLS, usually plain HTTP on the port (#399).
+
+    Every tier gets the same reply, and a retry does too, so it ends as a plain ``FetchError``
+    on the tier where it happens, never a ``FingerprintBlock``.
+    """
+    return "wrong_version_number" in str(exc).lower()
 
 
 # RFC 9110 §15.4.2 (301) / RFC 7538 (308): permanent moves — callers should adopt the
