@@ -252,7 +252,24 @@ _FINAL_NAVIGATION_FAILURES = {
         "the client blocked the navigation (net::ERR_BLOCKED_BY_CLIENT, the code the read_only "
         "and block_internal guards abort with)"
     ),
+    # #398: Chromium refuses ports it considers unsafe (6000, 6665-6669, ...) before connecting.
+    "net::ERR_UNSAFE_PORT": "Chromium refuses to connect to this port (net::ERR_UNSAFE_PORT)",
 }
+# #398: an ERR_CERT_* code (authority, date, common name, revoked, ...) is a verdict on the
+# server's certificate, as on the httpx and curl_cffi tiers, so it isn't retried. The two
+# cert-manager codes below (Chromium's net_error_list.h, -714 / -716) only say the local
+# certificate setup changed during the request, so a retry can succeed.
+_CERT_FAILURE_PREFIX = "net::ERR_CERT_"
+_CERT_SETUP_CHANGED = frozenset(
+    {"net::ERR_CERT_DATABASE_CHANGED", "net::ERR_CERT_VERIFIER_CHANGED"}
+)
+
+
+def _final_navigation_failure(kind: str) -> str | None:
+    """Why retrying a navigation that failed with ``kind`` can't help, or None if it might."""
+    if kind.startswith(_CERT_FAILURE_PREFIX) and kind not in _CERT_SETUP_CHANGED:
+        return f"the server's certificate was rejected ({kind})"
+    return _FINAL_NAVIGATION_FAILURES.get(kind)
 
 
 def navigation_failure(error: PwError) -> str | None:
@@ -272,7 +289,7 @@ def _failed_navigation(error: PwError, url: str) -> "_Attempt":
     kind = navigation_failure(error)
     if kind is None:
         raise error
-    final = _FINAL_NAVIGATION_FAILURES.get(kind)
+    final = _final_navigation_failure(kind)
     if final is not None:
         raise FetchError(f"patchright: {final}: {url}") from error
     return _Attempt(None, None, error)

@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, create_autospec
 
@@ -338,6 +339,50 @@ def test_curl_backend_fetcherror_on_exhaustion_carries_bounded_diagnostics(
     assert exc.status == 503
     assert exc.headers == {"content-type": "text/plain"}
     assert exc.body_excerpt == "rate limited"
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+def test_curl_backend_rejected_certificate_ends_at_the_first_attempt(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, streamed: bool
+) -> None:
+    """#398: curl error 60 (CertificateVerifyError) is a property of the server, as on the
+    httpx tier since #393: a plain FetchError at once, no retry, chained to the curl error.
+    The streamed path (stream_to) shares the retry loop, so it stops the same way."""
+    cert_error = curl_requests.exceptions.CertificateVerifyError(
+        "Failed to perform, curl: (60) SSL certificate problem: self-signed certificate"
+    )
+    session_cls = _install_session(monkeypatch, side_effect=cert_error)
+
+    with pytest.raises(FetchError, match="certificate verification failed") as excinfo:
+        curl_backend.attempt(
+            method="GET",
+            url="https://example.com",
+            headers=None,
+            timeout=5.0,
+            policy=RetryPolicy(max_attempts=3),
+            stream_to=tmp_path / "out.bin" if streamed else None,
+        )
+
+    assert type(excinfo.value) is FetchError
+    assert excinfo.value.__cause__ is cert_error
+    assert session_cls.return_value.request.call_count == 1
+
+
+def test_curl_backend_other_ssl_error_is_still_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only a rejected certificate short-circuits; another TLS failure keeps the retries."""
+    ssl_error = curl_requests.exceptions.SSLError("Failed to perform, curl: (35) SSL connect error")
+    session_cls = _install_session(monkeypatch, side_effect=ssl_error)
+
+    with pytest.raises(FetchError, match="after 2 attempts"):
+        curl_backend.attempt(
+            method="GET",
+            url="https://example.com",
+            headers=None,
+            timeout=5.0,
+            policy=RetryPolicy(max_attempts=2),
+        )
+
+    assert session_cls.return_value.request.call_count == 2
 
 
 def test_curl_backend_body_excerpt_capped_at_2kb(monkeypatch: pytest.MonkeyPatch) -> None:
