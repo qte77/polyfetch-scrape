@@ -3,7 +3,7 @@
 > HTTP scraping toolkit: one typed `fetch()` over a reactive httpx → curl_cffi → Patchright fallback chain — TLS/JA3 impersonation, JS rendering, interactive browser sessions with DevTools capture (console, network, HAR, screenshots, video), structured-source discovery, and a typed error taxonomy behind a single `Response`.
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.12.0-informational)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.13.0-informational)](CHANGELOG.md)
 [![Coverage](https://img.shields.io/badge/coverage-%E2%89%A590%25%20enforced-blue)](https://github.com/qte77/polyfetch-scrape/actions/workflows/test.yml)
 [![CodeQL](https://github.com/qte77/polyfetch-scrape/actions/workflows/codeql.yaml/badge.svg)](https://github.com/qte77/polyfetch-scrape/actions/workflows/codeql.yaml)
 [![CodeFactor](https://www.codefactor.io/repository/github/qte77/polyfetch-scrape/badge)](https://www.codefactor.io/repository/github/qte77/polyfetch-scrape)
@@ -90,7 +90,7 @@ Every command and flag (request bodies, device emulation, video/HAR, `--headed`,
 | Tier | Backend | When it engages |
 |---|---|---|
 | 1 | `httpx` | every request first |
-| 2 | `curl_cffi` (chrome impersonation) | tier 1 returns 403 or hits a TLS handshake error (a rejected certificate ends the chain) |
+| 2 | `curl_cffi` (chrome impersonation) | tier 1 returns 403 or hits a TLS handshake error (a rejected certificate, or a server that doesn't speak TLS, ends the chain) |
 | 3 | Patchright (headless Chromium) | tier 2 also blocked |
 
 `Response.backend` says which tier answered. `make demo_tiers` shows what each tier uniquely provides; details in [architecture](docs/architecture.md#data-flow).

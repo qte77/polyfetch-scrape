@@ -9,8 +9,10 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 
 from polyfetch_scrape._backends import (
+    NOT_TLS_ANSWER,
     FingerprintBlock,
     bounded_diagnostics,
+    is_not_tls_answer,
     is_streamed_challenge,
     is_success_status,
     is_suspected_soft_block,
@@ -47,9 +49,10 @@ def _is_cert_verify_error(exc: BaseException) -> bool:
 def _is_tls_error(exc: Exception) -> bool:
     """A TLS handshake failure that a browser-like fingerprint (curl_cffi) may get past.
 
-    ``_cert_rejected`` is checked first, in ``attempt``'s retry loop and in ``_raise_failure``
-    (#393): a rejected certificate is a property of the server, and curl_cffi rejects the same
-    certificate, so it ends as a plain ``FetchError`` without retry or escalation.
+    ``_final_transport_failure`` is checked first, in ``attempt``'s retry loop and in
+    ``_raise_failure``: a rejected certificate (#393) and a server that doesn't speak TLS (#399)
+    give the same answer on a retry and on every tier, so they end as a plain ``FetchError``
+    without retry or escalation, as on the curl_cffi tier.
     """
     msg = str(exc).lower()
     return "ssl" in msg or "tls" in msg or "certificate" in msg
@@ -107,7 +110,7 @@ def attempt(
             )
             if last.response is not None:
                 return last.response
-            if last.soft_block or _cert_rejected(last):
+            if last.soft_block or _final_transport_failure(last):
                 break  # deterministic, not transient — a retry gets the same answer
             if attempt_idx + 1 < policy.max_attempts:
                 time.sleep(next_delay(last.retry_after, policy, attempt_idx))
@@ -115,9 +118,16 @@ def attempt(
     _raise_failure(last, url, policy)
 
 
-def _cert_rejected(last: _Attempt) -> bool:
-    """The client rejected the server's certificate (#393)."""
-    return last.transport_error is not None and _is_cert_verify_error(last.transport_error)
+def _final_transport_failure(last: _Attempt) -> str | None:
+    """Why no retry or other tier can help this transport error, or None if one might."""
+    exc = last.transport_error
+    if exc is None:
+        return None
+    if _is_cert_verify_error(exc):
+        return "server certificate verification failed"  # #393
+    if is_not_tls_answer(exc):
+        return NOT_TLS_ANSWER  # #399
+    return None
 
 
 def _raise_failure(last: _Attempt, url: str, policy: RetryPolicy) -> NoReturn:
@@ -136,8 +146,9 @@ def _raise_failure(last: _Attempt, url: str, policy: RetryPolicy) -> NoReturn:
         if last.retry_status is not None
         else f"transport={last.transport_error!r}"
     )
-    if _cert_rejected(last):
-        msg = f"httpx fetch: server certificate verification failed ({detail}): {url}"
+    final = _final_transport_failure(last)
+    if final is not None:
+        msg = f"httpx fetch: {final} ({detail}): {url}"
         raise FetchError(msg, **diag) from last.transport_error
 
     msg = f"httpx fetch failed after {policy.max_attempts} attempts ({detail}): {url}"
