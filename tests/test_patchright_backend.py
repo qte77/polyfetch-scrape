@@ -875,7 +875,7 @@ def test_patchright_backend_net_error_from_goto_is_retried_then_fetcherror(
     ("message", "expected"),
     [
         ("Page.goto: Download is starting", "download"),
-        ("Page.goto: net::ERR_BLOCKED_BY_CLIENT at http://10.0.0.1/", "guard"),
+        ("Page.goto: net::ERR_BLOCKED_BY_CLIENT at http://10.0.0.1/", "client blocked"),
     ],
 )
 def test_patchright_backend_deterministic_goto_failure_fails_fast(
@@ -897,6 +897,17 @@ def test_patchright_backend_deterministic_goto_failure_fails_fast(
     assert type(excinfo.value) is FetchError
     assert isinstance(excinfo.value.__cause__, pw_sync.Error)
     page.goto.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["net::ERR_HTTP2_PROTOCOL_ERROR", "net::ERR_HTTP_1_1_REQUIRED", "net::ERR_ABORTED"],
+)
+def test_navigation_failure_keeps_digits_in_the_net_error_code(code: str) -> None:
+    """Chromium net error codes can contain digits; the reported cause is the whole code."""
+    error = pw_sync.Error(f"Page.goto: {code} at https://h/")
+
+    assert patchright_backend.navigation_failure(error) == code
 
 
 def test_patchright_backend_other_pwerror_from_goto_propagates_unchanged(

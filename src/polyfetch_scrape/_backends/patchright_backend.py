@@ -234,7 +234,7 @@ def _is_crashed_target_error(error: Exception | None) -> bool:
 # A failed navigation names its cause at the start of the message: a Chromium net error code
 # ("Page.goto: net::ERR_CONNECTION_REFUSED at <url>") or a download (#392). Anchored at the
 # start so a URL in the call-log text can't match.
-_NAVIGATION_FAILURE = re.compile(r"(?:Page\.goto: )?(net::ERR_[A-Z_]+|Download is starting)")
+_NAVIGATION_FAILURE = re.compile(r"(?:Page\.goto: )?(net::ERR_[A-Z0-9_]+|Download is starting)")
 
 # Both guards abort with this code, so their block reads as net::ERR_BLOCKED_BY_CLIENT,
 # not the default net::ERR_FAILED a real network failure also gives (checked on Chromium).
@@ -246,7 +246,12 @@ _FINAL_NAVIGATION_FAILURES = {
     "Download is starting": (
         "the URL starts a file download, not a page; fetch it on the httpx or curl_cffi tier"
     ),
-    _GUARD_BLOCK: "the read_only or block_internal guard blocked the navigation",
+    # Keyed on the code alone, so the text names the guards as the usual source, not the
+    # only one: anything else that blocks a request client-side gives the same code.
+    _GUARD_BLOCK: (
+        "the client blocked the navigation (net::ERR_BLOCKED_BY_CLIENT, the code the read_only "
+        "and block_internal guards abort with)"
+    ),
 }
 
 

@@ -750,6 +750,23 @@ def test_patchright_crash_mid_attempt_retries_into_a_fresh_context_and_succeeds(
     assert crashed["done"] is True
 
 
+def test_block_internal_guard_block_fails_fast_on_real_chromium() -> None:
+    """#392: pins the real mapping the fail-fast branch rests on -- the guard's
+    ``route.abort("blockedbyclient")`` must reach goto as ``net::ERR_BLOCKED_BY_CLIENT``.
+    If Patchright's wording drifts, the block is retried instead and this message does not
+    appear. Loopback only; nothing listens on the port, and the guard stops it first."""
+    url = f"http://127.0.0.1:{_find_closed_port()}/"
+    with pytest.raises(FetchError, match="client blocked the navigation") as excinfo:
+        fetch(
+            url,
+            tier="patchright",
+            timeout=10,
+            retry=RetryPolicy(max_attempts=3),
+            render=RenderOptions(block_internal=True),
+        )
+    assert type(excinfo.value) is FetchError
+
+
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="DISPLAY is a Linux/X11 concept")
 def test_headed_render_session_without_display_raises_display_error(
     monkeypatch: pytest.MonkeyPatch,
