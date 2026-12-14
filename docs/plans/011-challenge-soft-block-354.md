@@ -2,8 +2,10 @@
 
 ## Handoff: read this first
 
-**Status (2026-12-13):** this plan is approved by the owner. Lane A is coded and open as a PR (2026-12-13); lanes B and C run separately. main
-is `181860f`. The arc's open work is tracked in plan 010
+**Status (2026-12-14):** all three lanes have shipped. [x] A: #387. [x] B: #389, a
+tests-only PR; the audit found 429 handling already correct. [x] C: #386. Also [x] #388, a
+follow-up that adds ask rules for `AGENTS.md` and `CONTRIBUTING.md`. Still open on #354:
+(c), the redirect hop (owner). Next agent step: rerun the #368 benchmark. The arc's open work is tracked in plan 010
 (`docs/plans/010-issue-triage-parallel-lanes.md`, row 354 and row D11). This file is the HOW
 for the three lanes below.
 
@@ -42,9 +44,9 @@ for the three lanes below.
 
 | Lane | Item | Gate | Branch | Review tier | Done when |
 |---|---|---|---|---|---|
-| A | #354 (a): small 2xx challenge pages count as a suspected soft block | agent | `feat/challenge-soft-block-354a` | 2 (sonnet) | Merged; the 11-URL live check is in the PR body; plan 010 rows 354 and D11 are updated; a comment is on #354, which stays open |
-| B | #354 (b): 429 + `Retry-After` on the same tier | agent (audit only) | none | — | A written finding (below in this file, via lane A's PR or the next plan sync): already done, or the gap |
-| C | Project-settings fix: `git log`, `git diff` and `git rev-list` allow entries also allow `--output=<file>`, which writes a file | agent | `fix/settings-git-output` | 3 (opus; permissions) | Merged; the allow list can no longer write files through `--output`, checked against the Claude Code permission docs |
+| A | #354 (a): small 2xx challenge pages count as a suspected soft block | agent | `feat/challenge-soft-block-354a` | 2 (sonnet) | Merged; the 11-URL live check is in the PR body; plan 010 rows 354 and D11 are updated; a comment is on #354, which stays open. [x] #387 |
+| B | #354 (b): 429 + `Retry-After` on the same tier | agent (audit only) | none | — | A written finding (below in this file, via lane A's PR or the next plan sync): already done, or the gap. [x] #389: already done; the missing tests were added |
+| C | Project-settings fix: `git log`, `git diff` and `git rev-list` allow entries also allow `--output=<file>`, which writes a file | agent | `fix/settings-git-output` | 3 (opus; permissions) | Merged; the allow list can no longer write files through `--output`, checked against the Claude Code permission docs. [x] #386 |
 
 Out of scope:
 
@@ -134,6 +136,14 @@ Re-run them there for the live check, using the full chain.
 no escalation"? If yes, does a test pin each part? The parts are: a 429 with `Retry-After`
 retries on the same tier and never escalates; the delay is capped at 60 s; an HTTP-date value
 works. List any gap as a test to add. Code changes only if the owner agrees.
+
+**Finding for B (2026-12-13; tests in #389):** yes, it's already met.
+- A 429 retries on the same tier and never escalates: `_FINGERPRINT_STATUSES` is `{403}`
+  on every tier.
+- `Retry-After` is honoured up to the 60 s cap. The HTTP-date form is pinned in
+  `tests/test_retry.py`.
+- The gap was tests only. #389 adds 5 backend tests per tier and 2 client tests, with no
+  source change.
 
 ### Lane C
 
