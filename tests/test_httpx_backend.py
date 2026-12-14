@@ -1,4 +1,5 @@
 import socket
+import ssl
 
 import httpx
 import pytest
@@ -183,6 +184,76 @@ def test_httpx_backend_raises_fingerprintblock_on_tls_error() -> None:
             timeout=5.0,
             policy=RetryPolicy(max_attempts=2),
         )
+
+
+_CERT_VERIFY_MSG = (
+    "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate"
+    " (_ssl.c:1000)"
+)
+
+
+@respx.mock
+def test_httpx_backend_cert_verify_failure_is_plain_fetcherror() -> None:
+    """#393: a certificate the client rejects is the server's problem, not a fingerprint
+    block; no other tier fixes it, so it must not escalate."""
+    url = "https://example.com/self-signed"
+    respx.get(url).mock(side_effect=httpx.ConnectError(_CERT_VERIFY_MSG))
+
+    with pytest.raises(FetchError) as excinfo:
+        httpx_backend.attempt(
+            method="GET", url=url, headers=None, timeout=5.0, policy=RetryPolicy(max_attempts=1)
+        )
+
+    assert type(excinfo.value) is FetchError
+    assert "CERTIFICATE_VERIFY_FAILED" in str(excinfo.value)
+
+
+@respx.mock
+def test_httpx_backend_cert_verify_failure_is_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#393: a rejected certificate fails the same way every time, so stop at the first one."""
+    slept: list[float] = []
+    monkeypatch.setattr(
+        "polyfetch_scrape._backends.httpx_backend.time.sleep", lambda s: slept.append(s)
+    )
+    url = "https://example.com/self-signed-retry"
+    route = respx.get(url).mock(side_effect=httpx.ConnectError(_CERT_VERIFY_MSG))
+
+    with pytest.raises(FetchError) as excinfo:
+        httpx_backend.attempt(
+            method="GET", url=url, headers=None, timeout=5.0, policy=RetryPolicy(max_attempts=3)
+        )
+
+    assert type(excinfo.value) is FetchError
+    assert route.call_count == 1
+    assert slept == []
+    assert "certificate" in str(excinfo.value).lower()
+
+
+def test_httpx_backend_cert_verify_failure_detected_from_chained_ssl_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#393: detection also works from the chained ``ssl`` exception, not only the text.
+
+    Real httpx chains it the same way: httpx.ConnectError <- httpcore.ConnectError <-
+    ssl.SSLCertVerificationError (checked on loopback, 2026-12-14). Patched at the transport,
+    not via respx, because respx re-raises a side effect with its own error as the cause.
+    """
+    url = "https://example.com/expired"
+
+    def raise_chained(_self: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
+        try:
+            raise ssl.SSLCertVerificationError(1, "certificate has expired")
+        except ssl.SSLCertVerificationError as cause:
+            raise httpx.ConnectError("TLS connect failed", request=request) from cause
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", raise_chained)
+
+    with pytest.raises(FetchError) as excinfo:
+        httpx_backend.attempt(
+            method="GET", url=url, headers=None, timeout=5.0, policy=RetryPolicy(max_attempts=1)
+        )
+
+    assert type(excinfo.value) is FetchError
 
 
 @respx.mock

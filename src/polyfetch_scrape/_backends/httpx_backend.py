@@ -1,8 +1,9 @@
+import ssl
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
@@ -27,7 +28,29 @@ from polyfetch_scrape.utils.http_ua import STABLE_USER_AGENT
 _FINGERPRINT_STATUSES: frozenset[int] = frozenset({403})
 
 
+def _is_cert_verify_error(exc: BaseException) -> bool:
+    """True when the client rejected the server's certificate (self-signed, expired, wrong host).
+
+    httpx wraps the ``ssl`` error, so walk the chain (bounded) and fall back to OpenSSL's text.
+    """
+    cur: BaseException | None = exc
+    for _ in range(8):
+        if cur is None:
+            break
+        if isinstance(cur, ssl.SSLCertVerificationError):
+            return True
+        cur = cur.__cause__ or cur.__context__
+    msg = str(exc).lower()
+    return "certificate_verify_failed" in msg or "certificate verify failed" in msg
+
+
 def _is_tls_error(exc: Exception) -> bool:
+    """A TLS handshake failure that a browser-like fingerprint (curl_cffi) may get past.
+
+    ``attempt`` checks ``_is_cert_verify_error`` first (#393): a rejected certificate is a
+    property of the server, and curl_cffi rejects the same certificate, so it ends as a plain
+    ``FetchError`` without retry or escalation.
+    """
     msg = str(exc).lower()
     return "ssl" in msg or "tls" in msg or "certificate" in msg
 
@@ -84,11 +107,21 @@ def attempt(
             )
             if last.response is not None:
                 return last.response
-            if last.soft_block:
-                break  # deterministic, not transient — retrying won't un-empty the body
+            if last.soft_block or _cert_rejected(last):
+                break  # deterministic, not transient — a retry gets the same answer
             if attempt_idx + 1 < policy.max_attempts:
                 time.sleep(next_delay(last.retry_after, policy, attempt_idx))
 
+    _raise_failure(last, url, policy)
+
+
+def _cert_rejected(last: _Attempt) -> bool:
+    """The client rejected the server's certificate (#393)."""
+    return last.transport_error is not None and _is_cert_verify_error(last.transport_error)
+
+
+def _raise_failure(last: _Attempt, url: str, policy: RetryPolicy) -> NoReturn:
+    """Raise the error for an attempt loop that ended without a response."""
     diag: dict[str, Any] = {
         "status": last.retry_status,
         "headers": last.headers,
@@ -103,8 +136,11 @@ def attempt(
         if last.retry_status is not None
         else f"transport={last.transport_error!r}"
     )
-    msg = f"httpx fetch failed after {policy.max_attempts} attempts ({detail}): {url}"
+    if _cert_rejected(last):
+        msg = f"httpx fetch: server certificate verification failed ({detail}): {url}"
+        raise FetchError(msg, **diag) from last.transport_error
 
+    msg = f"httpx fetch failed after {policy.max_attempts} attempts ({detail}): {url}"
     if last.retry_status in _FINGERPRINT_STATUSES or (
         last.transport_error is not None and _is_tls_error(last.transport_error)
     ):
