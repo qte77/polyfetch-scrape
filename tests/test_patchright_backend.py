@@ -846,18 +846,30 @@ def test_patchright_backend_relaunches_browser_exactly_once_when_disconnected(
     assert page._test_chromium.launch.call_count == 2  # initial launch + exactly one relaunch
 
 
+@pytest.mark.parametrize(
+    "code",
+    [
+        "net::ERR_CONNECTION_REFUSED",
+        # #398: also given for interrupted navigations, which a retry can get past.
+        "net::ERR_ABORTED",
+        # #398 review: Chromium's 7xx cert-manager codes report a local config change during
+        # the request, not a verdict on the server's certificate, so they stay retried.
+        "net::ERR_CERT_DATABASE_CHANGED",
+        "net::ERR_CERT_VERIFIER_CHANGED",
+    ],
+)
 def test_patchright_backend_net_error_from_goto_is_retried_then_fetcherror(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, code: str
 ) -> None:
     """#392: a navigation net::ERR_* from goto (refused, unresolvable, ...) is a failed
     attempt like a timeout: retried, then a plain FetchError chained to the Patchright error,
     never the raw Patchright Error."""
     page, _ = _make_pw_chain(
         monkeypatch,
-        goto_side_effect=pw_sync.Error("Page.goto: net::ERR_CONNECTION_REFUSED at http://h/"),
+        goto_side_effect=pw_sync.Error(f"Page.goto: {code} at http://h/"),
     )
 
-    with pytest.raises(FetchError, match="ERR_CONNECTION_REFUSED") as excinfo:
+    with pytest.raises(FetchError, match=code) as excinfo:
         patchright_backend.attempt(
             method="GET",
             url="http://h/",

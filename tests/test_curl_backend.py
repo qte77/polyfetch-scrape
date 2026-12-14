@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, create_autospec
 
@@ -340,11 +341,13 @@ def test_curl_backend_fetcherror_on_exhaustion_carries_bounded_diagnostics(
     assert exc.body_excerpt == "rate limited"
 
 
+@pytest.mark.parametrize("streamed", [False, True])
 def test_curl_backend_rejected_certificate_ends_at_the_first_attempt(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, streamed: bool
 ) -> None:
     """#398: curl error 60 (CertificateVerifyError) is a property of the server, as on the
-    httpx tier since #393: a plain FetchError at once, no retry, chained to the curl error."""
+    httpx tier since #393: a plain FetchError at once, no retry, chained to the curl error.
+    The streamed path (stream_to) shares the retry loop, so it stops the same way."""
     cert_error = curl_requests.exceptions.CertificateVerifyError(
         "Failed to perform, curl: (60) SSL certificate problem: self-signed certificate"
     )
@@ -357,6 +360,7 @@ def test_curl_backend_rejected_certificate_ends_at_the_first_attempt(
             headers=None,
             timeout=5.0,
             policy=RetryPolicy(max_attempts=3),
+            stream_to=tmp_path / "out.bin" if streamed else None,
         )
 
     assert type(excinfo.value) is FetchError
