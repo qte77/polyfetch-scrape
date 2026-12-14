@@ -368,6 +368,32 @@ def test_curl_backend_rejected_certificate_ends_at_the_first_attempt(
     assert session_cls.return_value.request.call_count == 1
 
 
+def test_curl_backend_wrong_version_number_ends_at_the_first_attempt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#399: curl error 35 with WRONG_VERSION_NUMBER (the far end isn't speaking TLS) gets the
+    same answer on every try, so it is a plain FetchError at once. Text as curl_cffi 0.17.0
+    gave it on a loopback probe (2026-12-14)."""
+    error = curl_requests.exceptions.SSLError(
+        "Failed to perform, curl: (35) TLS connect error: error:100000f7:SSL routines:"
+        "OPENSSL_internal:WRONG_VERSION_NUMBER. See https://curl.se/libcurl/c/libcurl-errors.html"
+    )
+    session_cls = _install_session(monkeypatch, side_effect=error)
+
+    with pytest.raises(FetchError, match="did not answer with TLS") as excinfo:
+        curl_backend.attempt(
+            method="GET",
+            url="https://example.com",
+            headers=None,
+            timeout=5.0,
+            policy=RetryPolicy(max_attempts=3),
+        )
+
+    assert type(excinfo.value) is FetchError
+    assert excinfo.value.__cause__ is error
+    assert session_cls.return_value.request.call_count == 1
+
+
 def test_curl_backend_other_ssl_error_is_still_retried(monkeypatch: pytest.MonkeyPatch) -> None:
     """Only a rejected certificate short-circuits; another TLS failure keeps the retries."""
     ssl_error = curl_requests.exceptions.SSLError("Failed to perform, curl: (35) SSL connect error")

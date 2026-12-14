@@ -11,8 +11,10 @@ from curl_cffi import requests as curl_requests
 from curl_cffi.const import CurlOpt
 
 from polyfetch_scrape._backends import (
+    NOT_TLS_ANSWER,
     FingerprintBlock,
     bounded_diagnostics,
+    is_not_tls_answer,
     is_streamed_challenge,
     is_success_status,
     is_suspected_soft_block,
@@ -81,7 +83,7 @@ def attempt(
             )
             if last.response is not None:
                 return last.response
-            if last.soft_block or _cert_rejected(last):
+            if last.soft_block or _final_transport_failure(last):
                 break  # deterministic, not transient — a retry gets the same answer
             if attempt_idx + 1 < policy.max_attempts:
                 time.sleep(next_delay(last.retry_after, policy, attempt_idx))
@@ -100,8 +102,9 @@ def attempt(
         if last.retry_status is not None
         else f"transport={last.transport_error!r}"
     )
-    if _cert_rejected(last):
-        msg = f"curl_cffi fetch: server certificate verification failed ({detail}): {url}"
+    final = _final_transport_failure(last)
+    if final is not None:
+        msg = f"curl_cffi fetch: {final} ({detail}): {url}"
         raise FetchError(msg, **diag) from last.transport_error
     msg = f"curl_cffi fetch failed after {policy.max_attempts} attempts ({detail}): {url}"
     if last.retry_status in _FINGERPRINT_STATUSES:
@@ -109,12 +112,18 @@ def attempt(
     raise FetchError(msg, **diag) from last.transport_error
 
 
-def _cert_rejected(last: _Attempt) -> bool:
-    """libcurl rejected the server's certificate (curl error 60), as on the httpx tier (#398).
+def _final_transport_failure(last: _Attempt) -> str | None:
+    """Why no retry can help this transport error, or None if one might; as on httpx.
 
-    A property of the server, so the loop stops and the error is a plain ``FetchError``.
+    A rejected certificate (curl error 60, #398) and a server that doesn't speak TLS (#399)
+    give the same answer every time, so the loop stops and the error is a plain ``FetchError``.
     """
-    return isinstance(last.transport_error, curl_requests.exceptions.CertificateVerifyError)
+    exc = last.transport_error
+    if isinstance(exc, curl_requests.exceptions.CertificateVerifyError):
+        return "server certificate verification failed"
+    if exc is not None and is_not_tls_answer(exc):
+        return NOT_TLS_ANSWER
+    return None
 
 
 def _attempt_once(
