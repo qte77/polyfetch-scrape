@@ -684,3 +684,59 @@ def test_fetch_rejects_browser_args_when_patchright_cannot_run(
             render=RenderOptions(browser_args=("--lang=de",)),
             **tier_kwargs,  # type: ignore[arg-type]
         )
+
+
+# --------------------------------------------------------------------------- #
+# 429 is a rate limit, not a fingerprint block: it never escalates a tier (#354 trigger b).
+# --------------------------------------------------------------------------- #
+
+
+@respx.mock
+def test_fetch_429_does_not_escalate_to_curl_tier(monkeypatch: pytest.MonkeyPatch) -> None:
+    tiers_called: list[str] = []
+
+    def fake_curl_attempt(*_a: object, **_kw: object) -> Response:
+        tiers_called.append("curl_cffi")
+        raise AssertionError("429 must not escalate to the curl tier")
+
+    def fake_patchright_attempt(*_a: object, **_kw: object) -> Response:
+        tiers_called.append("patchright")
+        raise AssertionError("429 must not escalate to the patchright tier")
+
+    monkeypatch.setattr("polyfetch_scrape._backends.curl_backend.attempt", fake_curl_attempt)
+    monkeypatch.setattr(
+        "polyfetch_scrape._backends.patchright_backend.attempt", fake_patchright_attempt
+    )
+    url = "https://example.com/rate-limited"
+    route = respx.get(url).mock(return_value=httpx.Response(429))
+
+    with pytest.raises(FetchError) as excinfo:
+        fetch(url, retry=RetryPolicy(max_attempts=3))
+
+    assert type(excinfo.value) is FetchError
+    assert excinfo.value.status == 429
+    assert route.call_count == 3
+    assert tiers_called == []
+
+
+@respx.mock
+def test_fetch_429_honours_retry_after_then_succeeds_on_httpx(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    slept: list[float] = []
+    monkeypatch.setattr(
+        "polyfetch_scrape._backends.httpx_backend.time.sleep", lambda s: slept.append(s)
+    )
+    url = "https://example.com/rate-limited-then-ok"
+    respx.get(url).mock(
+        side_effect=[
+            httpx.Response(429, headers={"Retry-After": "3"}),
+            httpx.Response(200, content=b"ok"),
+        ]
+    )
+
+    resp = fetch(url, retry=RetryPolicy(max_attempts=2))
+
+    assert resp.status == 200
+    assert resp.backend == "httpx"
+    assert slept == [3.0]

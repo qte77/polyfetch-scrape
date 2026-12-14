@@ -10,7 +10,7 @@ from patchright._impl._errors import TargetClosedError
 from polyfetch_scrape._backends import FingerprintBlock, patchright_backend
 from polyfetch_scrape.errors import AuthRequired, BrowserCrashed, FetchError, GoneError, LegalBlock
 from polyfetch_scrape.render_options import RenderAction, RenderOptions, Screenshot
-from polyfetch_scrape.retry import RetryPolicy
+from polyfetch_scrape.retry import RETRY_AFTER_CAP_S, RetryPolicy
 from tests._challenge_pages import MARKERS
 
 _IPHONE_13_DEVICE: dict[str, Any] = {
@@ -2863,4 +2863,117 @@ def test_patchright_backend_challenge_page_raises_fingerprintblock_without_retry
 
     assert excinfo.value.status == status
     assert "challenge page" in str(excinfo.value)
+    assert page.goto.call_count == 1
+
+
+# --------------------------------------------------------------------------- #
+# 429 stays on this tier (#354 trigger b): retried like a 5xx, never escalated.
+# --------------------------------------------------------------------------- #
+
+
+def _pw_response(status: int, headers: dict[str, str] | None = None) -> MagicMock:
+    resp = MagicMock(spec=pw_sync.Response)
+    resp.status = status
+    resp.all_headers.return_value = headers or {"content-type": "text/html"}
+    return resp
+
+
+def test_patchright_backend_retries_429_on_same_tier(monkeypatch: pytest.MonkeyPatch) -> None:
+    page, _ = _make_pw_chain(
+        monkeypatch,
+        goto_side_effect=[_pw_response(429), _pw_response(429), _pw_response(200)],
+    )
+
+    resp = patchright_backend.attempt(
+        method="GET",
+        url="https://example.com",
+        headers=None,
+        timeout=5.0,
+        policy=RetryPolicy(max_attempts=3),
+    )
+
+    assert resp.status == 200
+    assert resp.backend == "patchright"
+    assert page.goto.call_count == 3
+
+
+def test_patchright_backend_429_exhausted_raises_plain_fetcherror(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page, _ = _make_pw_chain(monkeypatch, response_status=429)
+
+    with pytest.raises(FetchError) as excinfo:
+        patchright_backend.attempt(
+            method="GET",
+            url="https://example.com",
+            headers=None,
+            timeout=5.0,
+            policy=RetryPolicy(max_attempts=3),
+        )
+
+    assert type(excinfo.value) is FetchError
+    assert excinfo.value.status == 429
+    assert page.goto.call_count == 3
+
+
+def test_patchright_backend_honors_retry_after_on_429(monkeypatch: pytest.MonkeyPatch) -> None:
+    delays: list[float] = []
+    monkeypatch.setattr(
+        "polyfetch_scrape._backends.patchright_backend.time.sleep",
+        lambda s: delays.append(s),
+    )
+    _make_pw_chain(
+        monkeypatch,
+        goto_side_effect=[_pw_response(429, {"retry-after": "9"}), _pw_response(200)],
+    )
+
+    resp = patchright_backend.attempt(
+        method="GET",
+        url="https://example.com",
+        headers=None,
+        timeout=5.0,
+        policy=RetryPolicy(max_attempts=2),
+    )
+
+    assert resp.status == 200
+    assert delays == [9.0]
+
+
+def test_patchright_backend_caps_retry_after_on_429(monkeypatch: pytest.MonkeyPatch) -> None:
+    delays: list[float] = []
+    monkeypatch.setattr(
+        "polyfetch_scrape._backends.patchright_backend.time.sleep",
+        lambda s: delays.append(s),
+    )
+    _make_pw_chain(
+        monkeypatch,
+        goto_side_effect=[_pw_response(429, {"retry-after": "99999"}), _pw_response(200)],
+    )
+
+    patchright_backend.attempt(
+        method="GET",
+        url="https://example.com",
+        headers=None,
+        timeout=5.0,
+        policy=RetryPolicy(max_attempts=2),
+    )
+
+    assert delays == [RETRY_AFTER_CAP_S]
+
+
+def test_patchright_backend_429_not_retried_when_policy_excludes_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page, _ = _make_pw_chain(monkeypatch, response_status=429)
+
+    with pytest.raises(FetchError) as excinfo:
+        patchright_backend.attempt(
+            method="GET",
+            url="https://example.com",
+            headers=None,
+            timeout=5.0,
+            policy=RetryPolicy(max_attempts=3, retry_on_status=frozenset({503})),
+        )
+
+    assert type(excinfo.value) is FetchError
     assert page.goto.call_count == 1
