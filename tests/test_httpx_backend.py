@@ -715,3 +715,104 @@ def test_httpx_backend_challenge_page_over_32kib_is_returned() -> None:
     )
 
     assert resp.status == 200
+
+
+# --------------------------------------------------------------------------- #
+# 429 stays on this tier (#354 trigger b): retried like a 5xx, never escalated.
+# --------------------------------------------------------------------------- #
+
+
+@respx.mock
+def test_httpx_backend_retries_429_on_same_tier() -> None:
+    url = "https://example.com/rate-limited"
+    route = respx.get(url).mock(
+        side_effect=[
+            httpx.Response(429),
+            httpx.Response(429),
+            httpx.Response(200, content=b"ok"),
+        ]
+    )
+
+    resp = httpx_backend.attempt(
+        method="GET", url=url, headers=None, timeout=5.0, policy=RetryPolicy(max_attempts=3)
+    )
+
+    assert resp.status == 200
+    assert resp.backend == "httpx"
+    assert route.call_count == 3
+
+
+@respx.mock
+def test_httpx_backend_429_exhausted_raises_plain_fetcherror() -> None:
+    url = "https://example.com/rate-limited-forever"
+    route = respx.get(url).mock(return_value=httpx.Response(429))
+
+    with pytest.raises(FetchError) as excinfo:
+        httpx_backend.attempt(
+            method="GET", url=url, headers=None, timeout=5.0, policy=RetryPolicy(max_attempts=3)
+        )
+
+    assert type(excinfo.value) is FetchError
+    assert excinfo.value.status == 429
+    assert route.call_count == 3
+
+
+@respx.mock
+def test_httpx_backend_honors_retry_after_on_429(monkeypatch: pytest.MonkeyPatch) -> None:
+    slept: list[float] = []
+    monkeypatch.setattr(
+        "polyfetch_scrape._backends.httpx_backend.time.sleep", lambda s: slept.append(s)
+    )
+    url = "https://example.com/rate-limited-after"
+    respx.get(url).mock(
+        side_effect=[
+            httpx.Response(429, headers={"Retry-After": "4"}),
+            httpx.Response(200, content=b"ok"),
+        ]
+    )
+
+    resp = httpx_backend.attempt(
+        method="GET", url=url, headers=None, timeout=5.0, policy=RetryPolicy(max_attempts=2)
+    )
+
+    assert resp.status == 200
+    assert slept == [4.0]
+
+
+@respx.mock
+def test_httpx_backend_caps_retry_after_on_429(monkeypatch: pytest.MonkeyPatch) -> None:
+    slept: list[float] = []
+    monkeypatch.setattr(
+        "polyfetch_scrape._backends.httpx_backend.time.sleep", lambda s: slept.append(s)
+    )
+    url = "https://example.com/rate-limited-abusive"
+    respx.get(url).mock(
+        side_effect=[
+            httpx.Response(429, headers={"Retry-After": "99999"}),
+            httpx.Response(200, content=b"ok"),
+        ]
+    )
+
+    httpx_backend.attempt(
+        method="GET", url=url, headers=None, timeout=5.0, policy=RetryPolicy(max_attempts=2)
+    )
+
+    assert slept == [RETRY_AFTER_CAP_S]
+
+
+@respx.mock
+def test_httpx_backend_429_not_retried_when_policy_excludes_it() -> None:
+    url = "https://example.com/rate-limited-excluded"
+    route = respx.get(url).mock(return_value=httpx.Response(429))
+
+    with pytest.raises(FetchError) as excinfo:
+        httpx_backend.attempt(
+            method="GET",
+            url=url,
+            headers=None,
+            timeout=5.0,
+            policy=RetryPolicy(max_attempts=3, retry_on_status=frozenset({503})),
+        )
+
+    assert type(excinfo.value) is FetchError
+    assert route.call_count == 1

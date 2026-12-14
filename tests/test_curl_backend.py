@@ -8,7 +8,7 @@ from curl_cffi.const import CurlOpt
 
 from polyfetch_scrape._backends import FingerprintBlock, curl_backend
 from polyfetch_scrape.errors import AuthRequired, FetchError, GoneError, LegalBlock
-from polyfetch_scrape.retry import RetryPolicy
+from polyfetch_scrape.retry import RETRY_AFTER_CAP_S, RetryPolicy
 from tests._challenge_pages import MARKERS
 
 
@@ -710,4 +710,112 @@ def test_curl_backend_challenge_page_raises_fingerprintblock_without_retry(
 
     assert excinfo.value.status == status
     assert "challenge page" in str(excinfo.value)
+    assert session_cls.return_value.request.call_count == 1
+
+
+# --------------------------------------------------------------------------- #
+# 429 stays on this tier (#354 trigger b): retried like a 5xx, never escalated.
+# --------------------------------------------------------------------------- #
+
+
+def test_curl_backend_retries_429_on_same_tier(monkeypatch: pytest.MonkeyPatch) -> None:
+    fakes = [
+        _fake_response(status=429),
+        _fake_response(status=429),
+        _fake_response(status=200, body=b"ok"),
+    ]
+    session_cls = _install_session(monkeypatch, side_effect=fakes)
+
+    resp = curl_backend.attempt(
+        method="GET",
+        url="https://example.com",
+        headers=None,
+        timeout=5.0,
+        policy=RetryPolicy(max_attempts=3),
+    )
+
+    assert resp.status == 200
+    assert resp.backend == "curl_cffi"
+    assert session_cls.return_value.request.call_count == 3
+
+
+def test_curl_backend_429_exhausted_raises_plain_fetcherror(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session_cls = _install_session(monkeypatch, return_value=_fake_response(status=429))
+
+    with pytest.raises(FetchError) as excinfo:
+        curl_backend.attempt(
+            method="GET",
+            url="https://example.com",
+            headers=None,
+            timeout=5.0,
+            policy=RetryPolicy(max_attempts=3),
+        )
+
+    assert type(excinfo.value) is FetchError
+    assert excinfo.value.status == 429
+    assert session_cls.return_value.request.call_count == 3
+
+
+def test_curl_backend_honors_retry_after_on_429(monkeypatch: pytest.MonkeyPatch) -> None:
+    slept: list[float] = []
+    monkeypatch.setattr(
+        "polyfetch_scrape._backends.curl_backend.time.sleep", lambda s: slept.append(s)
+    )
+    fakes = [
+        _fake_response(status=429, headers={"retry-after": "5"}),
+        _fake_response(status=200, body=b"ok"),
+    ]
+    _install_session(monkeypatch, side_effect=fakes)
+
+    resp = curl_backend.attempt(
+        method="GET",
+        url="https://example.com",
+        headers=None,
+        timeout=5.0,
+        policy=RetryPolicy(max_attempts=2),
+    )
+
+    assert resp.status == 200
+    assert slept == [5.0]
+
+
+def test_curl_backend_caps_retry_after_on_429(monkeypatch: pytest.MonkeyPatch) -> None:
+    slept: list[float] = []
+    monkeypatch.setattr(
+        "polyfetch_scrape._backends.curl_backend.time.sleep", lambda s: slept.append(s)
+    )
+    fakes = [
+        _fake_response(status=429, headers={"retry-after": "99999"}),
+        _fake_response(status=200, body=b"ok"),
+    ]
+    _install_session(monkeypatch, side_effect=fakes)
+
+    curl_backend.attempt(
+        method="GET",
+        url="https://example.com",
+        headers=None,
+        timeout=5.0,
+        policy=RetryPolicy(max_attempts=2),
+    )
+
+    assert slept == [RETRY_AFTER_CAP_S]
+
+
+def test_curl_backend_429_not_retried_when_policy_excludes_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session_cls = _install_session(monkeypatch, return_value=_fake_response(status=429))
+
+    with pytest.raises(FetchError) as excinfo:
+        curl_backend.attempt(
+            method="GET",
+            url="https://example.com",
+            headers=None,
+            timeout=5.0,
+            policy=RetryPolicy(max_attempts=3, retry_on_status=frozenset({503})),
+        )
+
+    assert type(excinfo.value) is FetchError
     assert session_cls.return_value.request.call_count == 1
