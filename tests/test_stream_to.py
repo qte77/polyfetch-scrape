@@ -194,6 +194,22 @@ def test_stream_to_cleans_up_between_retries(base_url: str, tmp_path: Path, tier
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize("tier", ["httpx", "curl_cffi"])
+def test_buffered_fetch_dropped_mid_body_is_retried_then_a_fetcherror(
+    base_url: str, tier: str
+) -> None:
+    """#400: the same mid-body drop as above, on an ordinary buffered fetch (no stream_to).
+
+    It is a transport failure: retried, then a plain FetchError, never the raw client
+    exception and never a short Response holding the third that arrived.
+    """
+    with pytest.raises(FetchError, match="failed after 2 attempts") as excinfo:
+        fetch(f"{base_url}/truncated", tier=tier, retry=_TWO)  # type: ignore[arg-type]
+
+    assert type(excinfo.value) is FetchError
+    assert _Handler.requests == 2
+
+
 def test_stream_to_cleans_up_across_tier_escalation(base_url: str, tmp_path: Path) -> None:
     # httpx soft-blocks (empty HTML 2xx) → escalates to curl_cffi, which soft-blocks too.
     target = tmp_path / "page.html"
