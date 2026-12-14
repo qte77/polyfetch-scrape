@@ -20,6 +20,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from patchright.sync_api import Error as PwError
 from patchright.sync_api import TimeoutError as PwTimeoutError
 from patchright.sync_api import sync_playwright
 
@@ -34,6 +35,7 @@ from polyfetch_scrape._backends.patchright_backend import (
     context_kwargs,
     finalize_network_capture,
     launch_chromium,
+    navigation_failure,
     validate_storage_state,
 )
 from polyfetch_scrape._platform import ensure_browser_tier_supported
@@ -221,6 +223,11 @@ class RenderSession:
             self.page.goto(self._url, wait_until=self._wait_until, timeout=self._timeout_ms)
         except PwTimeoutError as exc:
             raise FetchError(f"render_session: navigation timed out: {self._url}") from exc
+        except PwError as exc:
+            kind = navigation_failure(exc)
+            if kind is None:
+                raise
+            raise FetchError(f"render_session: navigation failed ({kind}): {self._url}") from exc
 
     def __exit__(self, exc_type: object, exc: object, tb: object) -> bool:
         if exc_type is not None:

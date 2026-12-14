@@ -185,6 +185,33 @@ def test_goto_timeout_raises_fetcherror(monkeypatch: pytest.MonkeyPatch) -> None
     pw.stop.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Page.goto: net::ERR_NAME_NOT_RESOLVED at https://x.invalid/",
+        "Page.goto: Download is starting",
+    ],
+)
+def test_goto_navigation_failure_raises_fetcherror(
+    monkeypatch: pytest.MonkeyPatch, message: str
+) -> None:
+    """#392: a navigation error or a download on open is a FetchError, chained, torn down."""
+    _page, context, browser, pw = _make_session_chain(
+        monkeypatch, goto_side_effect=pw_sync.Error(message)
+    )
+
+    with (
+        pytest.raises(FetchError, match="navigation failed") as excinfo,
+        render_session("https://x.invalid/"),
+    ):
+        pass
+
+    assert isinstance(excinfo.value.__cause__, pw_sync.Error)
+    context.close.assert_called_once()
+    browser.close.assert_called_once()
+    pw.stop.assert_called_once()
+
+
 def test_render_session_exported_from_package_root() -> None:
     import polyfetch_scrape
 
