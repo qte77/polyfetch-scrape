@@ -47,9 +47,9 @@ def _is_cert_verify_error(exc: BaseException) -> bool:
 def _is_tls_error(exc: Exception) -> bool:
     """A TLS handshake failure that a browser-like fingerprint (curl_cffi) may get past.
 
-    ``attempt`` checks ``_is_cert_verify_error`` first (#393): a rejected certificate is a
-    property of the server, and curl_cffi rejects the same certificate, so it ends as a plain
-    ``FetchError`` without retry or escalation.
+    ``_cert_rejected`` is checked first, in ``attempt``'s retry loop and in ``_raise_failure``
+    (#393): a rejected certificate is a property of the server, and curl_cffi rejects the same
+    certificate, so it ends as a plain ``FetchError`` without retry or escalation.
     """
     msg = str(exc).lower()
     return "ssl" in msg or "tls" in msg or "certificate" in msg
