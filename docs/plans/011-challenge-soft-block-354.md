@@ -5,7 +5,7 @@
 **Status (2026-12-14):** all three lanes have shipped. [x] A: #387. [x] B: #389, a
 tests-only PR; the audit found 429 handling already correct. [x] C: #386. Also [x] #388, a
 follow-up that adds ask rules for `AGENTS.md` and `CONTRIBUTING.md`. Still open on #354:
-(c), the redirect hop (owner). Next agent step: rerun the #368 benchmark. The arc's open work is tracked in plan 010
+(c), the redirect hop (owner). [x] The #368 rerun was posted on 2026-12-14 (16/100). The arc's open work is tracked in plan 010
 (`docs/plans/010-issue-triage-parallel-lanes.md`, row 354 and row D11). This file is the HOW
 for the three lanes below.
 
