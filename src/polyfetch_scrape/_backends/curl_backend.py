@@ -81,8 +81,8 @@ def attempt(
             )
             if last.response is not None:
                 return last.response
-            if last.soft_block:
-                break  # deterministic, not transient — retrying won't un-empty the body
+            if last.soft_block or _cert_rejected(last):
+                break  # deterministic, not transient — a retry gets the same answer
             if attempt_idx + 1 < policy.max_attempts:
                 time.sleep(next_delay(last.retry_after, policy, attempt_idx))
 
@@ -100,10 +100,21 @@ def attempt(
         if last.retry_status is not None
         else f"transport={last.transport_error!r}"
     )
+    if _cert_rejected(last):
+        msg = f"curl_cffi fetch: server certificate verification failed ({detail}): {url}"
+        raise FetchError(msg, **diag) from last.transport_error
     msg = f"curl_cffi fetch failed after {policy.max_attempts} attempts ({detail}): {url}"
     if last.retry_status in _FINGERPRINT_STATUSES:
         raise FingerprintBlock(msg, **diag) from last.transport_error
     raise FetchError(msg, **diag) from last.transport_error
+
+
+def _cert_rejected(last: _Attempt) -> bool:
+    """libcurl rejected the server's certificate (curl error 60), as on the httpx tier (#398).
+
+    A property of the server, so the loop stops and the error is a plain ``FetchError``.
+    """
+    return isinstance(last.transport_error, curl_requests.exceptions.CertificateVerifyError)
 
 
 def _attempt_once(

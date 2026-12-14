@@ -340,6 +340,47 @@ def test_curl_backend_fetcherror_on_exhaustion_carries_bounded_diagnostics(
     assert exc.body_excerpt == "rate limited"
 
 
+def test_curl_backend_rejected_certificate_ends_at_the_first_attempt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#398: curl error 60 (CertificateVerifyError) is a property of the server, as on the
+    httpx tier since #393: a plain FetchError at once, no retry, chained to the curl error."""
+    cert_error = curl_requests.exceptions.CertificateVerifyError(
+        "Failed to perform, curl: (60) SSL certificate problem: self-signed certificate"
+    )
+    session_cls = _install_session(monkeypatch, side_effect=cert_error)
+
+    with pytest.raises(FetchError, match="certificate verification failed") as excinfo:
+        curl_backend.attempt(
+            method="GET",
+            url="https://example.com",
+            headers=None,
+            timeout=5.0,
+            policy=RetryPolicy(max_attempts=3),
+        )
+
+    assert type(excinfo.value) is FetchError
+    assert excinfo.value.__cause__ is cert_error
+    assert session_cls.return_value.request.call_count == 1
+
+
+def test_curl_backend_other_ssl_error_is_still_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only a rejected certificate short-circuits; another TLS failure keeps the retries."""
+    ssl_error = curl_requests.exceptions.SSLError("Failed to perform, curl: (35) SSL connect error")
+    session_cls = _install_session(monkeypatch, side_effect=ssl_error)
+
+    with pytest.raises(FetchError, match="after 2 attempts"):
+        curl_backend.attempt(
+            method="GET",
+            url="https://example.com",
+            headers=None,
+            timeout=5.0,
+            policy=RetryPolicy(max_attempts=2),
+        )
+
+    assert session_cls.return_value.request.call_count == 2
+
+
 def test_curl_backend_body_excerpt_capped_at_2kb(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = _fake_response(status=403, body=b"x" * 3000)
     _install_session(monkeypatch, return_value=fake)

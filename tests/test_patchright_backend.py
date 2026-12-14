@@ -876,6 +876,13 @@ def test_patchright_backend_net_error_from_goto_is_retried_then_fetcherror(
     [
         ("Page.goto: Download is starting", "download"),
         ("Page.goto: net::ERR_BLOCKED_BY_CLIENT at http://10.0.0.1/", "client blocked"),
+        # #398: messages as Chromium gave them on a loopback probe (2026-12-14).
+        (
+            "Page.goto: net::ERR_CERT_AUTHORITY_INVALID at https://10.0.0.1/",
+            "certificate was rejected",
+        ),
+        ("Page.goto: net::ERR_CERT_DATE_INVALID at https://10.0.0.1/", "certificate was rejected"),
+        ("Page.goto: net::ERR_UNSAFE_PORT at http://10.0.0.1:6000/", "port"),
     ],
 )
 def test_patchright_backend_deterministic_goto_failure_fails_fast(
