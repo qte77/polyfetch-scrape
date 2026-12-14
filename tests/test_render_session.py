@@ -185,6 +185,53 @@ def test_goto_timeout_raises_fetcherror(monkeypatch: pytest.MonkeyPatch) -> None
     pw.stop.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    ("message", "kind"),
+    [
+        ("Page.goto: net::ERR_NAME_NOT_RESOLVED at https://x.invalid/", "ERR_NAME_NOT_RESOLVED"),
+        ("Page.goto: net::ERR_HTTP2_PROTOCOL_ERROR at https://x.invalid/", "ERR_HTTP2_PROTOCOL"),
+        ("Page.goto: net::ERR_BLOCKED_BY_CLIENT at https://x.invalid/", "ERR_BLOCKED_BY_CLIENT"),
+        ("Page.goto: Download is starting", "Download is starting"),
+    ],
+)
+def test_goto_navigation_failure_raises_fetcherror(
+    monkeypatch: pytest.MonkeyPatch, message: str, kind: str
+) -> None:
+    """#392: a navigation error, guard block or download on open is a FetchError naming the
+    cause, chained, torn down."""
+    _page, context, browser, pw = _make_session_chain(
+        monkeypatch, goto_side_effect=pw_sync.Error(message)
+    )
+
+    with (
+        pytest.raises(FetchError, match=f"navigation failed \\(.*{kind}") as excinfo,
+        render_session("https://x.invalid/"),
+    ):
+        pass
+
+    assert isinstance(excinfo.value.__cause__, pw_sync.Error)
+    context.close.assert_called_once()
+    browser.close.assert_called_once()
+    pw.stop.assert_called_once()
+
+
+def test_goto_other_pwerror_propagates_raw_and_tears_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The #392 mapping is narrow: any other goto error (e.g. an invalid URL) escapes as-is,
+    and the session still closes everything it opened."""
+    _page, context, browser, pw = _make_session_chain(
+        monkeypatch,
+        goto_side_effect=pw_sync.Error("Page.goto: Protocol error (Page.navigate): invalid URL"),
+    )
+
+    with pytest.raises(pw_sync.Error, match="Protocol error") as excinfo, render_session("http://"):
+        pass
+
+    assert type(excinfo.value) is pw_sync.Error
+    context.close.assert_called_once()
+    browser.close.assert_called_once()
+    pw.stop.assert_called_once()
+
+
 def test_render_session_exported_from_package_root() -> None:
     import polyfetch_scrape
 

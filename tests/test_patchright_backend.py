@@ -846,16 +846,78 @@ def test_patchright_backend_relaunches_browser_exactly_once_when_disconnected(
     assert page._test_chromium.launch.call_count == 2  # initial launch + exactly one relaunch
 
 
-def test_patchright_backend_non_crash_pwerror_from_goto_propagates_unchanged(
+def test_patchright_backend_net_error_from_goto_is_retried_then_fetcherror(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Only a crash-naming PwError is retried; any other PwError keeps escaping as-is,
-    unretried -- the catch must not widen beyond the crash-detection case."""
+    """#392: a navigation net::ERR_* from goto (refused, unresolvable, ...) is a failed
+    attempt like a timeout: retried, then a plain FetchError chained to the Patchright error,
+    never the raw Patchright Error."""
     page, _ = _make_pw_chain(
-        monkeypatch, goto_side_effect=pw_sync.Error("net::ERR_NAME_NOT_RESOLVED")
+        monkeypatch,
+        goto_side_effect=pw_sync.Error("Page.goto: net::ERR_CONNECTION_REFUSED at http://h/"),
     )
 
-    with pytest.raises(pw_sync.Error, match="ERR_NAME_NOT_RESOLVED"):
+    with pytest.raises(FetchError, match="ERR_CONNECTION_REFUSED") as excinfo:
+        patchright_backend.attempt(
+            method="GET",
+            url="http://h/",
+            headers=None,
+            timeout=5.0,
+            policy=RetryPolicy(max_attempts=2),
+        )
+
+    assert type(excinfo.value) is FetchError
+    assert isinstance(excinfo.value.__cause__, pw_sync.Error)
+    assert page.goto.call_count == 2
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Page.goto: Download is starting", "download"),
+        ("Page.goto: net::ERR_BLOCKED_BY_CLIENT at http://10.0.0.1/", "client blocked"),
+    ],
+)
+def test_patchright_backend_deterministic_goto_failure_fails_fast(
+    monkeypatch: pytest.MonkeyPatch, message: str, expected: str
+) -> None:
+    """#392: a download, or our own read_only/block_internal guard aborting the navigation,
+    gives the same answer on every try -- a plain FetchError at the first attempt, no retry."""
+    page, _ = _make_pw_chain(monkeypatch, goto_side_effect=pw_sync.Error(message))
+
+    with pytest.raises(FetchError, match=expected) as excinfo:
+        patchright_backend.attempt(
+            method="GET",
+            url="http://10.0.0.1/",
+            headers=None,
+            timeout=5.0,
+            policy=RetryPolicy(max_attempts=3),
+        )
+
+    assert type(excinfo.value) is FetchError
+    assert isinstance(excinfo.value.__cause__, pw_sync.Error)
+    page.goto.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["net::ERR_HTTP2_PROTOCOL_ERROR", "net::ERR_HTTP_1_1_REQUIRED", "net::ERR_ABORTED"],
+)
+def test_navigation_failure_keeps_digits_in_the_net_error_code(code: str) -> None:
+    """Chromium net error codes can contain digits; the reported cause is the whole code."""
+    error = pw_sync.Error(f"Page.goto: {code} at https://h/")
+
+    assert patchright_backend.navigation_failure(error) == code
+
+
+def test_patchright_backend_other_pwerror_from_goto_propagates_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The #392 catch is narrow: a goto PwError that is neither a crash, a net::ERR_* nor a
+    download keeps escaping as-is, unretried."""
+    page, _ = _make_pw_chain(monkeypatch, goto_side_effect=pw_sync.Error("Protocol error: boom"))
+
+    with pytest.raises(pw_sync.Error, match="Protocol error"):
         patchright_backend.attempt(
             method="GET",
             url="https://example.com",
@@ -864,17 +926,16 @@ def test_patchright_backend_non_crash_pwerror_from_goto_propagates_unchanged(
             policy=RetryPolicy(max_attempts=2),
         )
 
-    page.goto.assert_called_once()  # not retried -- escapes on the first attempt
+    page.goto.assert_called_once()
 
 
-def test_patchright_backend_non_crash_pwerror_with_crashed_in_url_propagates_unchanged(
+def test_patchright_backend_net_error_with_crashed_in_url_is_not_browsercrashed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A word-collision regression: the crashed-target message substring must be scoped to
-    "target crashed" / "page crashed", not a bare "crashed" -- otherwise an unrelated
-    PwError whose URL (from Patchright's own call-log text) happens to contain "crashed"
-    (e.g. a path like /plane-crashed) is misdetected as a render-target crash, retried, and
-    wrongly surfaces as BrowserCrashed instead of propagating as-is."""
+    "target crashed" / "page crashed", not a bare "crashed" -- otherwise a net error whose
+    URL (from Patchright's own call-log text) happens to contain "crashed" (e.g. a path like
+    /plane-crashed) wrongly surfaces as BrowserCrashed instead of a plain FetchError."""
     page, _ = _make_pw_chain(
         monkeypatch,
         goto_side_effect=pw_sync.Error(
@@ -882,7 +943,7 @@ def test_patchright_backend_non_crash_pwerror_with_crashed_in_url_propagates_unc
         ),
     )
 
-    with pytest.raises(pw_sync.Error, match="ERR_NAME_NOT_RESOLVED"):
+    with pytest.raises(FetchError, match="ERR_NAME_NOT_RESOLVED") as excinfo:
         patchright_backend.attempt(
             method="GET",
             url="https://example.com/plane-crashed",
@@ -891,7 +952,8 @@ def test_patchright_backend_non_crash_pwerror_with_crashed_in_url_propagates_unc
             policy=RetryPolicy(max_attempts=2),
         )
 
-    page.goto.assert_called_once()  # not retried -- escapes on the first attempt
+    assert type(excinfo.value) is FetchError
+    assert page.goto.call_count == 2  # retried as a network error, not a crash
 
 
 def test_patchright_backend_relaunch_failure_raises_browsercrashed(
@@ -2525,6 +2587,8 @@ def _guard_verdict(req: MagicMock, start: str = _START) -> str:
     route = MagicMock(spec=pw_sync.Route)
     handler(route, req)
     assert route.abort.call_count + route.fallback.call_count == 1
+    if route.abort.called:  # #392: a code fetch() can tell from a network failure
+        route.abort.assert_called_once_with("blockedbyclient")
     route.continue_.assert_not_called()  # continue_ would end the handler chain
     return "abort" if route.abort.called else "continue"
 
@@ -2655,6 +2719,8 @@ def _route_verdict(handler: Any, req: MagicMock) -> str:
     route = MagicMock(spec=pw_sync.Route)
     handler(route, req)
     assert route.abort.call_count + route.fallback.call_count == 1
+    if route.abort.called:  # #392: a code fetch() can tell from a network failure
+        route.abort.assert_called_once_with("blockedbyclient")
     route.continue_.assert_not_called()
     return "abort" if route.abort.called else "fallback"
 

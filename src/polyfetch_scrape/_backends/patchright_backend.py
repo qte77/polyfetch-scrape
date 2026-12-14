@@ -1,6 +1,7 @@
 import contextlib
 import json
 import posixpath
+import re
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
@@ -230,6 +231,53 @@ def _is_crashed_target_error(error: Exception | None) -> bool:
     return any(phrase in message for phrase in _CRASH_PHRASES)
 
 
+# A failed navigation names its cause at the start of the message: a Chromium net error code
+# ("Page.goto: net::ERR_CONNECTION_REFUSED at <url>") or a download (#392). Anchored at the
+# start so a URL in the call-log text can't match.
+_NAVIGATION_FAILURE = re.compile(r"(?:Page\.goto: )?(net::ERR_[A-Z0-9_]+|Download is starting)")
+
+# Both guards abort with this code, so their block reads as net::ERR_BLOCKED_BY_CLIENT,
+# not the default net::ERR_FAILED a real network failure also gives (checked on Chromium).
+_GUARD_ABORT_CODE = "blockedbyclient"
+_GUARD_BLOCK = "net::ERR_BLOCKED_BY_CLIENT"
+
+# The navigation failures that give the same answer on every try: no retry, no escalation.
+_FINAL_NAVIGATION_FAILURES = {
+    "Download is starting": (
+        "the URL starts a file download, not a page; fetch it on the httpx or curl_cffi tier"
+    ),
+    # Keyed on the code alone, so the text names the guards as the usual source, not the
+    # only one: anything else that blocks a request client-side gives the same code.
+    _GUARD_BLOCK: (
+        "the client blocked the navigation (net::ERR_BLOCKED_BY_CLIENT, the code the read_only "
+        "and block_internal guards abort with)"
+    ),
+}
+
+
+def navigation_failure(error: PwError) -> str | None:
+    """The cause of a failed ``page.goto`` (a ``net::ERR_*`` code or a download), else None.
+
+    Shared with ``render_session``. None means some other Patchright error (a crashed
+    target, a closed page, ...), which callers leave to their own handling.
+    """
+    match = _NAVIGATION_FAILURE.match(str(error))
+    return match.group(1) if match else None
+
+
+def _failed_navigation(error: PwError, url: str) -> "_Attempt":
+    """A failed ``page.goto`` as a retryable attempt, or a ``FetchError`` when retrying can't
+    help (#392). Any other Patchright error is re-raised unchanged: ``_run_page`` turns a
+    crashed target into a retryable attempt and lets the rest propagate."""
+    kind = navigation_failure(error)
+    if kind is None:
+        raise error
+    final = _FINAL_NAVIGATION_FAILURES.get(kind)
+    if final is not None:
+        raise FetchError(f"patchright: {final}: {url}") from error
+    return _Attempt(None, None, error)
+
+
 def available_devices() -> list[str]:
     """Sorted names of the Patchright device presets (starts the driver; launches no browser)."""
     with sync_playwright() as pw:
@@ -317,7 +365,7 @@ def attach_read_only_guard(context: Any, url: str, opts: RenderOptions) -> None:
         except (ValueError, PwError):
             blocked = True
         if blocked:
-            route.abort()
+            route.abort(_GUARD_ABORT_CODE)
         else:
             # fallback, not continue_: continue_ ends the handler chain, which would skip
             # the block_internal guard when that one is registered first (#240 b).
@@ -358,7 +406,7 @@ def attach_internal_guard(context: Any, opts: RenderOptions) -> None:
         except Exception:  # fail closed on any verdict error (incl. a failed import)
             blocked = True
         if blocked:
-            route.abort()
+            route.abort(_GUARD_ABORT_CODE)
         else:
             route.fallback()
 
@@ -559,6 +607,8 @@ def _run_page(
             response = page.goto(url, wait_until=opts.wait_until, timeout=timeout_ms)
         except PwTimeoutError as exc:
             return _Attempt(None, None, exc)
+        except PwError as exc:
+            return _failed_navigation(exc, url)
 
         if response is None:
             return _Attempt(None, None, FetchError("patchright: no response object"))
