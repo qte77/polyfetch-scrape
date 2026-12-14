@@ -73,7 +73,7 @@ For how the estate consumes this substrate across repos — and the promotion ru
   records which tier served the request.
 - **Terminal statuses raise in every tier** (401/407 → `AuthRequired`, 404/410 → `GoneError`, 451 →
   `LegalBlock`) — no retry, no escalation; 451 never reaches the fingerprint tiers (RFC 7725).
-- **Escalation is fingerprint-only.** Only `FingerprintBlock` — a 403, a TLS handshake error (not a certificate verification failure, which is a plain `FetchError` — #393), or a suspected soft
+- **Escalation is fingerprint-only.** Only `FingerprintBlock` — a 403, a TLS handshake error (not a certificate verification failure, which is a plain `FetchError` on every tier, without retry — #393, #398), or a suspected soft
   block (`GET` + 2xx, not 204, HTML-or-missing `Content-Type`, and an empty body — #237 — or a small
   challenge page with a structural marker — #354) — escalates along the
   active tier range (default httpx → curl_cffi → patchright; bounded by `min_tier`/`max_tier`); every
