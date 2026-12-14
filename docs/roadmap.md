@@ -64,6 +64,12 @@ polyfetch-scrape is a **horizontal fetch toolkit**. Domain API wrappers
 scope** — they belong in downstream packages that consume `fetch()` (e.g.
 `gha-rxiv-feed-action`; a USPTO adapter — see
 [#89](https://github.com/qte77/polyfetch-scrape/issues/89)), never in core.
+The same goes for turning a site into its own API: an adapter that calls a site's JSON
+endpoints directly, instead of rendering its pages, is downstream code too. Core's part is
+finding those endpoints (`render_session(capture_network=True)` and `s.network_log`, or a HAR via
+`record_har_path`; see [`docs/scripting.md`](scripting.md)) and then calling them with `fetch()`
+(`headers`, plus a `json` or `content` body). Core doesn't generate or ship per-site adapters
+([#320](https://github.com/qte77/polyfetch-scrape/issues/320)).
 
 Core themes still ahead:
 
