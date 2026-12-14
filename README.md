@@ -90,7 +90,7 @@ Every command and flag (request bodies, device emulation, video/HAR, `--headed`,
 | Tier | Backend | When it engages |
 |---|---|---|
 | 1 | `httpx` | every request first |
-| 2 | `curl_cffi` (chrome impersonation) | tier 1 returns 403 or hits a TLS error |
+| 2 | `curl_cffi` (chrome impersonation) | tier 1 returns 403 or hits a TLS handshake error (a rejected certificate ends the chain) |
 | 3 | Patchright (headless Chromium) | tier 2 also blocked |
 
 `Response.backend` says which tier answered. `make demo_tiers` shows what each tier uniquely provides; details in [architecture](docs/architecture.md#data-flow).

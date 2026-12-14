@@ -6,7 +6,7 @@ Terms these docs use, in plain words. Each entry says what the term means and po
 
 ### Tier
 
-One of polyfetch's three backends, tried cheapest first: [httpx](#httpx) → [curl_cffi](#curl_cffi) → [Patchright](#patchright). A `403`, a TLS error or a [soft block](#soft-block) moves the request to the next tier. `--tier` pins one backend; `--min-tier` and `--max-tier` bound the range. See [Fallback tiers](../USING.md#fallback-tiers-automatic).
+One of polyfetch's three backends, tried cheapest first: [httpx](#httpx) → [curl_cffi](#curl_cffi) → [Patchright](#patchright). A `403`, a TLS handshake error (not a rejected certificate) or a [soft block](#soft-block) moves the request to the next tier. `--tier` pins one backend; `--min-tier` and `--max-tier` bound the range. See [Fallback tiers](../USING.md#fallback-tiers-automatic).
 
 ### httpx
 

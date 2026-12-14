@@ -720,6 +720,31 @@ def test_fetch_429_does_not_escalate_to_curl_tier(monkeypatch: pytest.MonkeyPatc
 
 
 @respx.mock
+def test_fetch_cert_verify_failure_does_not_escalate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#393: a rejected server certificate ends the chain on httpx; curl_cffi would fail
+    the same way, so escalating only wastes a request and names the wrong cause."""
+    tiers_called: list[str] = []
+
+    def fake_curl_attempt(*_a: object, **_kw: object) -> Response:
+        tiers_called.append("curl_cffi")
+        raise AssertionError("a cert-verify failure must not escalate")
+
+    monkeypatch.setattr("polyfetch_scrape._backends.curl_backend.attempt", fake_curl_attempt)
+    url = "https://example.com/self-signed"
+    respx.get(url).mock(
+        side_effect=httpx.ConnectError(
+            "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate"
+        )
+    )
+
+    with pytest.raises(FetchError) as excinfo:
+        fetch(url, retry=RetryPolicy(max_attempts=1))
+
+    assert type(excinfo.value) is FetchError
+    assert tiers_called == []
+
+
+@respx.mock
 def test_fetch_429_honours_retry_after_then_succeeds_on_httpx(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
