@@ -31,7 +31,7 @@ A single call runs the three-tier fallback chain (or the pinned `tier`) and retu
 
 **Request bodies (`json` / `content`) use the httpx and curl_cffi tiers only.** The patchright tier is GET-only and cannot replay a body, so a body request that would otherwise escalate to patchright — or one pinned to `tier="patchright"` — raises `FetchError` instead of silently dropping the body. Passing both `json` and `content` also raises `FetchError`. POST is not idempotent, but body requests are still retried on the same connection/timeout + `retry_on_status` conditions as any other request.
 
-**Redirects are followed by default on the httpx and curl_cffi tiers** (#354, since 0.14.0; before, neither tier followed). Only a body-less `GET`/`HEAD` without a pin is followed, and only to an `http`/`https` `Location`; anything else comes back as the 3xx, with `redirect_to` set to the absolute `Location`, as does every 3xx with `follow_redirects=False`. Each hop:
+**Redirects are followed by default on the httpx and curl_cffi tiers** (#354, since 0.14.0; before, neither tier followed). Only a body-less `GET`/`HEAD` without a pin is followed, and only to an `http`/`https` `Location`; anything else comes back as the 3xx, with `redirect_to` set to the absolute `Location`, as does every redirect with `follow_redirects=False`. The redirect statuses are 301, 302, 303, 307 and 308; a `Location` on a 300 or 304 is not a redirect and leaves `redirect_to` unset. Each hop:
 
 - counts toward `max_redirects` (default `10`; `0` or more): one hop past it raises `FetchError` (`too many redirects`), never a truncated result;
 - goes through `utils._ssrf.check_ssrf` before it is fetched, under the escalation-only model (an internal seed may reach internal hops; an external seed redirected to an internal address raises `FetchError`). The hop is checked but not pinned, so a name that resolves differently at connect time is not covered; `guarded_fetch` pins each hop for that. Whether the seed counts as internal is itself a DNS lookup (made at the first redirect), so the same gap applies to it: a seed name that rebinds to an internal address there lifts the check for the whole chain;
@@ -39,6 +39,8 @@ A single call runs the three-tier fallback chain (or the pinned `tier`) and retu
 - is retried and escalated like a single request: a `FingerprintBlock` on any hop moves to the next tier, which starts again from `url`.
 
 The patchright tier follows as a browser does, as before. `Response.url` is where the chain ended; `permanent_redirect_to` is the end of the unbroken 301/308 run from the first hop (`None` when the first hop is temporary).
+
+A `Location` that can't be parsed (a broken IPv6 host, a port out of range) raises `FetchError` when it would be followed, never a parser's own exception. Unfollowed, the tiers differ. curl_cffi returns the 3xx, with `redirect_to` left as sent when it can't be resolved. httpx reads the `Location` even when not following, so one it can't parse (a broken IPv6 host, `javascript:alert(1)`) raises `FetchError` on that tier.
 
 **`pinned_ip`/`pinned_host` are opt-in, never a default** (#240): plain `fetch(url)` is unguarded, unchanged. They connect to the externally-verified `pinned_ip` while keeping SNI, the `Host` header, and `Response.url` on `pinned_host` — supported on the httpx and curl_cffi tiers only; passing either without the other, or either with `tier="patchright"` (or a tier range resolving to it), raises `FetchError`. `polyfetch_scrape.utils._ssrf.guarded_fetch` (internal) is the caller that computes and threads these per hop — see `docs/architecture.md`'s `utils/_ssrf.py` entry.
 
@@ -300,7 +302,7 @@ Response(
 )
 # permanent_redirect_to: the URL to store instead of the requested one — the end of the
 #   unbroken 301/308 run from the first followed hop, or an unfollowed 301/308's Location
-# redirect_to: absolute Location target on ANY unfollowed 3xx (incl. 302/303/307), else None
+# redirect_to: absolute Location target of an unfollowed 301/302/303/307/308, else None
 # saved_to / saved_size / saved_sha256: with fetch(stream_to=Path), the file the 2xx body was
 #   saved to, its byte count and hex SHA-256 (body is then b""); None otherwise (#261)
 # screenshot: PNG bytes when requested on the patchright tier, else None
