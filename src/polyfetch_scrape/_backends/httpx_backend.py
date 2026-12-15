@@ -1,6 +1,6 @@
 import ssl
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, NoReturn
@@ -21,7 +21,13 @@ from polyfetch_scrape._backends import (
     redirect_target,
     unsuccessful_status_error,
 )
-from polyfetch_scrape._backends._stream import read_capped, read_excerpt, save_streamed_body
+from polyfetch_scrape._backends._stream import (
+    deadline_for,
+    read_capped,
+    read_excerpt,
+    save_streamed_body,
+    within_deadline,
+)
 from polyfetch_scrape.errors import FetchError
 from polyfetch_scrape.response import Response
 from polyfetch_scrape.retry import RetryPolicy, next_delay, parse_retry_after, should_retry
@@ -84,7 +90,10 @@ def attempt(
     max_bytes: int = 0,
 ) -> Response:
     last = _Attempt(None, None, None)
-    client_kwargs: dict[str, Any] = {"timeout": timeout}
+    # httpx's timeout is per operation (connect, each read); the whole attempt is
+    # bounded in _attempt_once (#394). 0 means no limit, as on curl_cffi: httpx would
+    # make the socket non-blocking and fail the connect at once.
+    client_kwargs: dict[str, Any] = {"timeout": timeout or None}
     if pinned_ip is not None:
         # A pin that still honours a configured proxy is no pin at all — the
         # connection would go to the proxy, not the verified address. This also
@@ -109,6 +118,7 @@ def attempt(
                 pinned_host,
                 stream_to,
                 max_bytes,
+                timeout,
             )
             if last.response is not None:
                 return last.response
@@ -173,7 +183,9 @@ def _attempt_once(
     pinned_host: str | None = None,
     stream_to: Path | None = None,
     max_bytes: int = 0,
+    timeout: float = 0,
 ) -> _Attempt:
+    deadline = deadline_for(timeout)
     request_headers = _with_default_headers(headers)
     connect_url, request_headers, extensions = _pinned_connect(
         url, pinned_ip, pinned_host, request_headers
@@ -210,8 +222,9 @@ def _attempt_once(
             requested_url,
             stream_to,
             max_bytes,
+            within_deadline(http_resp.iter_bytes(), deadline, timeout),
         )
-    except httpx.TransportError as exc:  # mid-body
+    except (httpx.TransportError, TimeoutError) as exc:  # mid-body, or past the deadline
         return _Attempt(None, None, exc)
     finally:
         http_resp.close()
@@ -226,6 +239,7 @@ def _settle(
     requested_url: str | None,
     stream_to: Path | None,
     max_bytes: int,
+    chunks: Iterator[bytes],
 ) -> _Attempt:
     """Classify a received response. Only a 2xx body is ever read in full: into
     ``stream_to``, or into memory up to ``max_bytes``; error bodies are read up to the
@@ -234,19 +248,19 @@ def _settle(
     if should_retry(status, policy) or status in _FINGERPRINT_STATUSES:
         retry_after = parse_retry_after(http_resp.headers.get("retry-after"))
         resp_headers, body_excerpt = bounded_diagnostics(
-            dict(http_resp.headers), read_excerpt(http_resp.iter_bytes())
+            dict(http_resp.headers), read_excerpt(chunks)
         )
         return _Attempt(None, status, None, retry_after, resp_headers, body_excerpt)
 
     raise_for_terminal_status(status, url)
     if not is_success_status(status):
-        raise unsuccessful_status_error(
-            status, url, dict(http_resp.headers), read_excerpt(http_resp.iter_bytes())
-        )
+        raise unsuccessful_status_error(status, url, dict(http_resp.headers), read_excerpt(chunks))
     user_agent = _header_value(request_headers, "user-agent")
     if stream_to is not None:
-        return _settle_streamed(http_resp, method, url, requested_url, user_agent, stream_to)
-    body = read_capped(http_resp.iter_bytes(), max_bytes, url)
+        return _settle_streamed(
+            http_resp, method, url, requested_url, user_agent, stream_to, chunks
+        )
+    body = read_capped(chunks, max_bytes, url)
     resp = _to_response(http_resp, requested_url, user_agent, body)
     if is_suspected_soft_block(method, resp.status, resp.body, resp.content_type, resp.headers):
         resp_headers, excerpt = bounded_diagnostics(resp.headers, resp.body)
@@ -261,6 +275,7 @@ def _settle_streamed(
     requested_url: str | None,
     user_agent: str | None,
     stream_to: Path,
+    chunks: Iterator[bytes],
 ) -> _Attempt:
     resp = _to_response(http_resp, requested_url, user_agent, b"")
     if not 200 <= resp.status < 300:  # an unfollowed 3xx: returned as-is, nothing saved (#260)
@@ -268,9 +283,7 @@ def _settle_streamed(
     if is_streamed_challenge(method, resp.status, resp.content_type, resp.headers):
         resp_headers, _ = bounded_diagnostics(resp.headers, b"")
         return _Attempt(None, resp.status, None, None, resp_headers, None, soft_block=True)
-    saved = save_streamed_body(
-        method, resp.status, resp.content_type, http_resp.iter_bytes(), stream_to, url
-    )
+    saved = save_streamed_body(method, resp.status, resp.content_type, chunks, stream_to, url)
     if saved is None:
         resp_headers, _ = bounded_diagnostics(resp.headers, b"")
         return _Attempt(None, resp.status, None, None, resp_headers, None, soft_block=True)

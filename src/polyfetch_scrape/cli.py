@@ -274,11 +274,17 @@ def _build_render_options(
     )
 
 
+_TIMEOUT_HELP = (
+    "Seconds per request: the whole transfer on httpx/curl_cffi, each browser step on "
+    "patchright. 0 = no limit."
+)
+
+
 @app.command()
 def fetch_cmd(
     url: str,
     method: str = "GET",
-    timeout: float = 30.0,
+    timeout: Annotated[float, typer.Option(help=_TIMEOUT_HELP)] = 30.0,
     max_attempts: int = 3,
     browser: Annotated[
         _BrowserChoice,
@@ -725,7 +731,7 @@ def _run_pool(
 def bulk(
     file: Path,
     workers: int = 1,
-    timeout: float = 30.0,
+    timeout: Annotated[float, typer.Option(help=_TIMEOUT_HELP)] = 30.0,
     max_attempts: int = 3,
     delay: Annotated[
         float,

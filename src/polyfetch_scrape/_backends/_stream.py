@@ -9,9 +9,11 @@ or as it was.
 """
 
 import hashlib
+import math
 import os
 import secrets
-from collections.abc import Generator, Iterable
+import time
+from collections.abc import Generator, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
@@ -19,6 +21,27 @@ from polyfetch_scrape._backends import is_suspected_soft_block
 from polyfetch_scrape.errors import FetchError
 
 _EXCERPT_BYTES = 2048  # matches bounded_diagnostics' cap; more would be dropped anyway
+_monotonic = time.monotonic  # patched by tests: patching time.monotonic moves every clock
+
+
+def deadline_for(timeout: float) -> float:
+    """When an attempt started now must end (#394). ``timeout`` under 1 ms, ``0`` included,
+    means no limit, as libcurl reads it (``CURLOPT_TIMEOUT_MS``)."""
+    return _monotonic() + timeout if int(timeout * 1000) > 0 else math.inf
+
+
+def within_deadline(chunks: Iterable[bytes], deadline: float, timeout: float) -> Iterator[bytes]:
+    """Raise ``TimeoutError`` once a chunk arrives after ``deadline`` (#261, #394).
+
+    A per-read timeout lets a slow drip run on; this bounds the whole attempt. It can't
+    end a stall, where no chunk arrives to check: the tier's own read timeout does that.
+    The message leaves out the URL: httpx reads "ssl"/"tls" anywhere in an error's
+    text as a TLS failure, and the final ``FetchError`` names the URL anyway.
+    """
+    for chunk in chunks:
+        if _monotonic() > deadline:
+            raise TimeoutError(f"stream exceeded timeout={timeout}s")
+        yield chunk
 
 
 def read_excerpt(chunks: Iterable[bytes]) -> bytes:

@@ -722,16 +722,14 @@ def test_stream_to_escalation_reaching_patchright_saves_the_rendered_page(
     assert [p.name for p in tmp_path.iterdir()] == ["page.html"]
 
 
-def test_curl_stream_deadline_uses_the_modules_own_clock(
+def test_stream_deadline_uses_the_modules_own_clock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Patches curl_backend's own clock reference: patching time.monotonic itself would
-    # also move every other caller's clock (retry loop, httpx, the test runner).
+    # Patches _stream's own clock reference: patching time.monotonic itself would
+    # also move every other caller's clock (retry loop, the test runner).
     clock = iter([10.0, 10.5, 11.5])  # before chunks 1, 2, 3
-    monkeypatch.setattr(curl_backend, "_monotonic", lambda: next(clock))
-    chunks = curl_backend._within_deadline(  # pyright: ignore[reportPrivateUsage]
-        iter([b"a", b"b", b"c"]), deadline=11.0, timeout=1.0, url="http://x/"
-    )
+    monkeypatch.setattr(_stream, "_monotonic", lambda: next(clock))
+    chunks = _stream.within_deadline(iter([b"a", b"b", b"c"]), deadline=11.0, timeout=1.0)
 
     assert next(chunks) == b"a"
     assert next(chunks) == b"b"
