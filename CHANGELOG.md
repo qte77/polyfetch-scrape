@@ -13,6 +13,29 @@ Per-PR changes are staged as [scriv](https://scriv.readthedocs.io/) fragments in
 
 <!-- scriv-insert-here -->
 
+## [0.14.0] - 2026-12-15
+
+### Changed
+
+- **Breaking:** `fetch()` now follows redirects on the httpx and curl_cffi tiers by default, up to 10 hops; one hop more raises `FetchError` (`too many redirects`). Before, neither tier followed, and a `302` came back with its target in `redirect_to`. New `fetch(follow_redirects=False, max_redirects=N)` and `polyfetch fetch --no-follow` / `--max-redirects N` control it; `bulk` always follows. Only a body-less `GET`/`HEAD` to an `http`/`https` `Location` is followed. Each hop's target is checked against the SSRF guard first, so an external seed redirected to an internal address raises `FetchError`; the hop is checked, not pinned, so a name that re-resolves between the check and the connect is not covered. `Authorization`, `Proxy-Authorization`, `Cookie` and a caller-set `Host` are dropped once a hop changes scheme, host or port (other headers are still sent), and no cookie jar carries `Set-Cookie` between hops ([#354](https://github.com/qte77/polyfetch-scrape/issues/354)).
+- `permanent_redirect_to` on a followed chain is the end of the unbroken run of 301/308 redirects from the first hop, so it is the URL to store; a chain that starts with a temporary redirect sets none ([#354](https://github.com/qte77/polyfetch-scrape/issues/354)).
+- `redirect_to` and `permanent_redirect_to` are now absolute URLs: a relative `Location` is resolved against the URL that answered ([#354](https://github.com/qte77/polyfetch-scrape/issues/354)).
+
+- `fetch()` caps a body read into memory at `max_bytes`, by default 100 MiB, counted after decompression; `polyfetch fetch --max-bytes N` sets it and `0` turns it off ([#395](https://github.com/qte77/polyfetch-scrape/issues/395)). Past the cap the read stops and the fetch raises `FetchError`, without a retry or a tier escalation, so an endless or decompression-bomb response can no longer fill memory. On the patchright tier the rendered page is checked once the render is done. `stream_to` / `--output` is not capped. The httpx and curl_cffi tiers now read every body in chunks; on curl_cffi every request carries the whole-transfer timeout a streamed one already had, so `timeout` still caps the whole transfer.
+
+- On the httpx tier `timeout` now bounds the whole attempt, as it already did on curl_cffi, instead of each read: a body that arrives a byte at a time can no longer run far past it ([#394](https://github.com/qte77/polyfetch-scrape/issues/394)). The deadline is checked as each body chunk arrives, so a stall right at the deadline can still run to about twice `timeout`. On the patchright tier `timeout` still bounds each browser step. The docs now spell out what `timeout` means on each tier, and `polyfetch fetch` / `bulk` `--timeout` have help text.
+
+### Fixed
+
+- A rejected server certificate now ends at the first attempt on the curl_cffi and patchright tiers too, as on httpx since [#393](https://github.com/qte77/polyfetch-scrape/issues/393): a plain `FetchError`, chained to the backend error, instead of `max_attempts` retries against the same certificate ([#398](https://github.com/qte77/polyfetch-scrape/issues/398)). curl_cffi says `server certificate verification failed`; patchright fails fast on every `net::ERR_CERT_*` code. Patchright also fails fast on `net::ERR_UNSAFE_PORT`, a port Chromium refuses before connecting. `net::ERR_ABORTED` is still retried, because Chromium also gives it for interrupted navigations that can succeed on a retry.
+
+- An `https://` URL whose server doesn't answer with TLS (`WRONG_VERSION_NUMBER`, usually plain HTTP on that port or a cleartext proxy) now ends at the first attempt on httpx and curl_cffi with a plain `FetchError` saying `the server did not answer with TLS`. Before, httpx treated it as a fingerprint block and escalated to curl_cffi, which retried the same failure ([#399](https://github.com/qte77/polyfetch-scrape/issues/399)). Other TLS handshake errors still escalate.
+
+- A redirect `Location` that can't be parsed no longer escapes `fetch()` as a parser's own exception: a broken IPv6 host (`http://[::1/`) on the curl_cffi tier raised a bare `ValueError`, and a `Location` httpx can't parse (`javascript:alert(1)`) raised `httpx.InvalidURL`, with following on or off. Both now return the 3xx or raise `FetchError`; see `docs/api-reference.md` for the per-tier difference ([#354](https://github.com/qte77/polyfetch-scrape/issues/354)).
+- `redirect_to` and `permanent_redirect_to` are set only on a redirect status (301, 302, 303, 307, 308). A `Location` header on a `300` or `304` set `redirect_to` before ([#260](https://github.com/qte77/polyfetch-scrape/issues/260)).
+
+- `timeout=0` on the httpx tier failed every request at once, with a connect error, because httpx put the socket in non-blocking mode. It now means no limit, as on curl_cffi and patchright ([#394](https://github.com/qte77/polyfetch-scrape/issues/394)).
+
 ## [0.13.0] - 2026-12-14
 
 ### Added
