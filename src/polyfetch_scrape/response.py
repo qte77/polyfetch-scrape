@@ -12,8 +12,9 @@ class Response:
     body: bytes
     content_type: str | None
     backend: Literal["httpx", "curl_cffi", "patchright"]
-    # Set to the Location target on a permanent redirect (301/308) so callers can
-    # update stored URLs; None for non-permanent responses (temporary 302/303/307).
+    # The URL to store in place of the requested one, so callers can update stored URLs: the
+    # end of the unbroken 301/308 run from the first followed hop, or an unfollowed 301/308's
+    # Location (#354); None when the first redirect was temporary (302/303/307) or there was none.
     permanent_redirect_to: str | None = None
     # PNG bytes when a screenshot was requested on the patchright tier; else None.
     screenshot: bytes | None = None
@@ -43,10 +44,9 @@ class Response:
     network_log_truncated: bool = False
     # Named PNGs from RenderOptions.screenshots (patchright tier); empty otherwise.
     screenshots: dict[str, bytes] = field(default_factory=dict[str, bytes])
-    # The Location target of ANY unfollowed 3xx (301/302/303/307/308), so a caller can follow
-    # a temporary redirect itself; None otherwise. httpx never follows redirects, so this is
-    # how its 302 stays recoverable (#260); curl_cffi does not follow either (#357). A superset
-    # of permanent_redirect_to.
+    # The absolute Location target of ANY unfollowed 3xx (301/302/303/307/308); None otherwise
+    # (#260). fetch() follows a GET/HEAD by default (#354), so this is set with
+    # follow_redirects=False, on a body request, or on a non-http(s) Location.
     redirect_to: str | None = None
     # fetch(stream_to=Path) (#261): the body went to this file instead of memory, so ``body``
     # is b"". Set only after a complete, non-empty 2xx was moved onto the path; None otherwise.

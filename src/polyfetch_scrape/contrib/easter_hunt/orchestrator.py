@@ -45,10 +45,15 @@ def _safe_fetch(url: str, *, timeout: float, seed_is_internal: bool) -> Response
     A redirect escalating from an external seed onto an internal address raises
     ValueError through this swallow — a blocked target must stop the scan, not be
     silently skipped. No-op when the seed is internal (see the module docstring).
+    Redirects are not followed: fetch() would raise a blocked hop as a FetchError,
+    which this swallow would hide (#354).
     """
     try:
         response = fetch(
-            url, timeout=timeout, render=RenderOptions(block_internal=not seed_is_internal)
+            url,
+            timeout=timeout,
+            render=RenderOptions(block_internal=not seed_is_internal),
+            follow_redirects=False,
         )
     except FetchError:
         return None

@@ -392,16 +392,17 @@ def _header_value(headers: Mapping[str, str] | None, name: str) -> str | None:
 def _to_response(
     http_resp: Any, fallback_url: str, request_user_agent: str | None, body: bytes
 ) -> Response:
+    url = str(getattr(http_resp, "url", fallback_url))
+    status = int(http_resp.status_code)
+    headers = {str(k): str(v) for k, v in dict(http_resp.headers).items()}
     return Response(
-        url=str(getattr(http_resp, "url", fallback_url)),
-        status=int(http_resp.status_code),
-        headers={str(k): str(v) for k, v in dict(http_resp.headers).items()},
+        url=url,
+        status=status,
+        headers=headers,
         body=body,
-        content_type=dict(http_resp.headers).get("content-type"),
+        content_type=headers.get("content-type"),
         backend="curl_cffi",
-        permanent_redirect_to=permanent_redirect_target(
-            int(http_resp.status_code), dict(http_resp.headers)
-        ),
+        permanent_redirect_to=permanent_redirect_target(status, headers, url),
         request_user_agent=request_user_agent,
-        redirect_to=redirect_target(int(http_resp.status_code), dict(http_resp.headers)),
+        redirect_to=redirect_target(status, headers, url),
     )

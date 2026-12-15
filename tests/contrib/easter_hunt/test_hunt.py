@@ -71,6 +71,21 @@ def test_safe_fetch_passes_timeout_through(monkeypatch: pytest.MonkeyPatch) -> N
     assert captured["timeout"] == 3.5
 
 
+def test_safe_fetch_does_not_follow_redirects(monkeypatch: pytest.MonkeyPatch) -> None:
+    # fetch() follows by default (#354) and a blocked hop is a FetchError, which this
+    # function swallows. Not following keeps check_redirect's ValueError, so a block
+    # still stops the scan (review of #406).
+    captured: dict[str, object] = {}
+
+    def spy(url: str, **kw: object) -> Response:
+        captured.update(kw)
+        return _resp(url)
+
+    monkeypatch.setattr(_FETCH, spy)
+    _safe_fetch("https://a.test/", timeout=1.0, seed_is_internal=False)
+    assert captured["follow_redirects"] is False
+
+
 # --------------------------------------------------------------------------- #
 # hunt orchestration
 # --------------------------------------------------------------------------- #

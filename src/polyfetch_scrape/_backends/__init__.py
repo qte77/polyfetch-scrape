@@ -12,6 +12,7 @@ status, or raises FetchError for any other terminal failure after exhausting ret
 
 import re
 from collections.abc import Mapping
+from urllib.parse import urljoin
 
 from polyfetch_scrape.errors import AuthRequired, FetchError, GoneError, LegalBlock
 
@@ -42,20 +43,23 @@ def is_not_tls_answer(exc: BaseException) -> bool:
 _PERMANENT_REDIRECT_STATUSES: frozenset[int] = frozenset({301, 308})
 
 
-def permanent_redirect_target(status: int, headers: Mapping[str, str]) -> str | None:
-    """Return the ``Location`` target for a permanent redirect (301/308), else None."""
+def permanent_redirect_target(status: int, headers: Mapping[str, str], base_url: str) -> str | None:
+    """Return the absolute ``Location`` target for a permanent redirect (301/308), else None."""
     if status not in _PERMANENT_REDIRECT_STATUSES:
         return None
-    return redirect_target(status, headers)
+    return redirect_target(status, headers, base_url)
 
 
-def redirect_target(status: int, headers: Mapping[str, str]) -> str | None:
-    """Return the ``Location`` target for any 3xx redirect, else None (#260)."""
+def redirect_target(status: int, headers: Mapping[str, str], base_url: str) -> str | None:
+    """Return the ``Location`` target for any 3xx redirect, else None (#260).
+
+    A relative ``Location`` is resolved against ``base_url``, the URL that answered (#354).
+    """
     if not 300 <= status < 400:
         return None
     for key, value in headers.items():
         if key.lower() == "location":
-            return value
+            return urljoin(base_url, value)
     return None
 
 
