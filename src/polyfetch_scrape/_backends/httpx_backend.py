@@ -9,6 +9,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 
 from polyfetch_scrape._backends import (
+    BAD_CONTENT_ENCODING,
     NOT_TLS_ANSWER,
     FingerprintBlock,
     bounded_diagnostics,
@@ -139,6 +140,8 @@ def _final_transport_failure(last: _Attempt) -> str | None:
         return "server certificate verification failed"  # #393
     if is_not_tls_answer(exc):
         return NOT_TLS_ANSWER  # #399
+    if isinstance(exc, httpx.DecodingError):
+        return BAD_CONTENT_ENCODING  # #411
     return None
 
 
@@ -224,7 +227,8 @@ def _attempt_once(
             max_bytes,
             within_deadline(http_resp.iter_bytes(), deadline, timeout),
         )
-    except (httpx.TransportError, TimeoutError) as exc:  # mid-body, or past the deadline
+    # mid-body, past the deadline, or a body that doesn't decode (#411)
+    except (httpx.TransportError, httpx.DecodingError, TimeoutError) as exc:
         return _Attempt(None, None, exc)
     finally:
         http_resp.close()

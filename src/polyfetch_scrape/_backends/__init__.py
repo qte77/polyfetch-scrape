@@ -29,6 +29,11 @@ NOT_TLS_ANSWER = (
 )
 
 
+# #411: the server sends the same bytes on every try and to every tier, so a body that
+# doesn't decode ends as a plain FetchError at once (httpx DecodingError, curl error 61).
+BAD_CONTENT_ENCODING = "the response body does not decode as its Content-Encoding header says"
+
+
 def is_not_tls_answer(exc: BaseException) -> bool:
     """The TLS handshake read a reply that isn't TLS, usually plain HTTP on the port (#399).
 

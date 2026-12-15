@@ -8,9 +8,10 @@ from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 
 from curl_cffi import requests as curl_requests
-from curl_cffi.const import CurlOpt
+from curl_cffi.const import CurlECode, CurlOpt
 
 from polyfetch_scrape._backends import (
+    BAD_CONTENT_ENCODING,
     NOT_TLS_ANSWER,
     FingerprintBlock,
     bounded_diagnostics,
@@ -118,14 +119,17 @@ def attempt(
 def _final_transport_failure(last: _Attempt) -> str | None:
     """Why no retry can help this transport error, or None if one might; as on httpx.
 
-    A rejected certificate (curl error 60, #398) and a server that doesn't speak TLS (#399)
-    give the same answer every time, so the loop stops and the error is a plain ``FetchError``.
+    A rejected certificate (curl error 60, #398), a server that doesn't speak TLS (#399) and
+    a body that doesn't decode (curl error 61, #411) give the same answer every time, so the
+    loop stops and the error is a plain ``FetchError``.
     """
     exc = last.transport_error
     if isinstance(exc, curl_requests.exceptions.CertificateVerifyError):
         return "server certificate verification failed"
     if exc is not None and is_not_tls_answer(exc):
         return NOT_TLS_ANSWER
+    if getattr(exc, "code", None) == CurlECode.BAD_CONTENT_ENCODING:
+        return BAD_CONTENT_ENCODING
     return None
 
 
