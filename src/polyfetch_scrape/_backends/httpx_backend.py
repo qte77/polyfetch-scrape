@@ -346,14 +346,16 @@ def _to_response(
     """``requested_url`` overrides ``http_resp.url`` only for a pinned connect — the
     connect URL's host was rewritten to the pinned IP, so ``http_resp.url`` would
     otherwise report that IP instead of the originally requested host (#240)."""
+    url = requested_url if requested_url is not None else str(http_resp.url)
+    status = http_resp.status_code
     return Response(
-        url=requested_url if requested_url is not None else str(http_resp.url),
-        status=http_resp.status_code,
+        url=url,
+        status=status,
         headers=dict(http_resp.headers),
         body=body,
         content_type=http_resp.headers.get("content-type"),
         backend="httpx",
-        permanent_redirect_to=permanent_redirect_target(http_resp.status_code, http_resp.headers),
+        permanent_redirect_to=permanent_redirect_target(status, http_resp.headers, url),
         request_user_agent=request_user_agent,
-        redirect_to=redirect_target(http_resp.status_code, http_resp.headers),
+        redirect_to=redirect_target(status, http_resp.headers, url),
     )

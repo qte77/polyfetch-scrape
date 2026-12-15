@@ -674,13 +674,13 @@ def _run_page(
                 body=body,
                 content_type=all_headers.get("content-type"),
                 backend="patchright",
-                permanent_redirect_to=permanent_redirect_target(status, all_headers),
+                permanent_redirect_to=permanent_redirect_target(status, all_headers, str(page.url)),
                 screenshot=capture_screenshot(page, opts.screenshot),
                 console_errors=console_errors,
                 network_failures=network_failures,
                 screenshots=screenshots,
                 request_user_agent=request_user_agent,
-                redirect_to=redirect_target(status, all_headers),
+                redirect_to=redirect_target(status, all_headers, str(page.url)),
                 network_log=network_capture.entries if network_capture is not None else [],
                 network_log_truncated=network_capture.truncated
                 if network_capture is not None
