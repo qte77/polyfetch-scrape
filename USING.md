@@ -106,7 +106,7 @@ with render_session(url) as s:
 | `polyfetch devices` | list the device presets usable with `fetch --device`, one per line |
 | `polyfetch --help` / `polyfetch --version` | discover the surface / print version |
 
-`fetch` flags: `--tier httpx|curl_cffi|patchright` (pin one backend, skip fallback), `--min-tier`/`--max-tier httpx|curl_cffi|patchright` (bound the fallback range; `--max-tier curl_cffi` never launches a browser), `--max-attempts N`, `--timeout S`, `--browser chrome|firefox`, `--method`, `--etag STR` / `--if-modified-since STR` (conditional GET → `If-None-Match` / `If-Modified-Since`; `304` on a match), `--json`, `--jsonld` (with `--json`: add the page's parsed JSON-LD blocks, see the schema below), `--show-body`, `--output FILE` / `-o FILE`, `--archive-fallback` (when every tier fails, read the newest existing [Wayback Machine](docs/glossary.md#wayback-machine-and-cdx) capture instead; see "When nothing works" below).
+`fetch` flags: `--tier httpx|curl_cffi|patchright` (pin one backend, skip fallback), `--min-tier`/`--max-tier httpx|curl_cffi|patchright` (bound the fallback range; `--max-tier curl_cffi` never launches a browser), `--max-attempts N`, `--timeout S`, `--browser chrome|firefox`, `--method`, `--etag STR` / `--if-modified-since STR` (conditional GET → `If-None-Match` / `If-Modified-Since`; `304` on a match), `--json`, `--jsonld` (with `--json`: add the page's parsed JSON-LD blocks, see the schema below), `--show-body`, `--output FILE` / `-o FILE`, `--no-follow` (return a 3xx instead of following it) / `--max-redirects N` (default 10; see `redirect_to` below), `--archive-fallback` (when every tier fails, read the newest existing [Wayback Machine](docs/glossary.md#wayback-machine-and-cdx) capture instead; see "When nothing works" below).
 
 `fetch` **request body flags:** `--json-body VALUE` (parsed with `json.loads`, sent as `fetch()`'s `json=`) or `--data VALUE` (sent raw as `fetch()`'s `content=`) — mutually exclusive (`exit 2` if both are given). `VALUE` is a literal string, `@path` to read a file, or `@-` to read stdin — handy for a large payload. Invalid JSON in `--json-body` exits `2` with a parse-error message. Both flags are httpx/curl_cffi-tier only: the patchright tier is GET-only and raises a clear `FetchError` if either is combined with `--tier patchright` (or an auto-escalation would reach it).
 
@@ -156,15 +156,15 @@ with render_session(url) as s:
 - `har_path` (fetch `--json` only) = filesystem path to the recorded HAR 1.2 file, present **only**
   when `--har-out FILE` recorded one on the patchright tier; absent otherwise. See the security
   note above before sharing this file.
-- `redirect_to` (fetch **and** every `bulk` line) = the `Location` target of **any** unfollowed 3xx (`301`/`302`/`303`/`307`/`308`), so you can follow a temporary redirect yourself; absent otherwise. The httpx and curl_cffi tiers never follow redirects; the patchright tier does, as a browser does. `fetch --show-body` on an unfollowed redirect writes nothing to stdout, prints `unfollowed HTTP <status> redirect to <url>` to **stderr**, and exits `1`, instead of an empty body with exit `0` ([#260](https://github.com/qte77/polyfetch-scrape/issues/260)).
+- `redirect_to` (fetch **and** every `bulk` line) = the absolute `Location` target of **any** unfollowed 3xx (`301`/`302`/`303`/`307`/`308`); absent otherwise. Redirects are followed by default (since 0.14.0, [#354](https://github.com/qte77/polyfetch-scrape/issues/354)), so it shows up only on `fetch --no-follow`, on a request with a body (only a GET/HEAD is followed), or on a `Location` that is not `http`/`https`. Following rules on the httpx and curl_cffi tiers: at most `--max-redirects` hops (default 10; one more is an error); each hop's target goes through the same SSRF check as the `utils` (an external seed can't be redirected to an internal address; checked, not pinned, so a name that re-resolves in between isn't covered); `Authorization` and `Cookie` are dropped once a hop changes scheme, host or port; no cookie jar carries `Set-Cookie` between hops. The patchright tier follows as a browser does. `bulk` always follows. `fetch --show-body` on an unfollowed redirect writes nothing to stdout, prints `unfollowed HTTP <status> redirect to <url>` to **stderr**, and exits `1`, instead of an empty body with exit `0` ([#260](https://github.com/qte77/polyfetch-scrape/issues/260)).
 - `error_type: "NotSaved"` and `message` (fetch `--output --json` only) = present, next to the usual summary fields, when the response saved nothing (an unfollowed redirect or a `304`; exit `1`); `message` is the reason also printed to stderr. `NotSaved` is a label, not an exception class: no `FetchError` was raised. Absent when the file was saved.
 - `saved_to`, `saved_size`, `saved_sha256` (fetch `--output` only) = the file the body was saved to, its size in bytes and its SHA-256 hex digest; `bytes` then equals `saved_size`. Absent otherwise.
-- `permanent_redirect_to` (fetch **and** every `bulk` line) = the `Location` target of a **permanent**
-  redirect (301/308), present **only** when the response was one; absent otherwise. The httpx and
-  curl_cffi tiers do not auto-follow redirects (SSRF-safe, transparent), so on a 301 you get
-  `status:301, bytes:0` — read this key and re-fetch the target yourself. The patchright tier follows
-  redirects like a browser, so its `url` is where the page landed. Temporary redirects (302/303/307)
-  never set it.
+- `permanent_redirect_to` (fetch **and** every `bulk` line) = the URL to store in place of the one
+  you asked for. On a followed chain it is the end of the unbroken run of **permanent** redirects
+  (301/308) from the first hop: `301 → 301 → 200` gives the second target, `301 → 302 → 200` the
+  first, and a chain that starts with a 302/303/307 gives none. On an unfollowed 301/308 it is that
+  response's `Location`. Absent otherwise. `url` is where the fetch landed. The patchright tier
+  follows like a browser and sets it only on a 301/308 it returns itself.
 - `jsonld` (fetch `--json --jsonld` only) = the page's parsed `<script type="application/ld+json">`
   blocks, in page order; `[]` when there are none. Malformed blocks and blocks over 256 KB are
   skipped, and at most 32 are returned. `--jsonld` needs `--json`, and is a usage error (exit `2`)
@@ -281,7 +281,7 @@ polyfetch fetch https://example.com/page --storage-state session.json --json
 
 If you read a Wayback Machine capture yourself, these traps were observed on 2026-12-09 ([#329](https://github.com/qte77/polyfetch-scrape/issues/329)):
 
-- An undated snapshot URL (`/web/2026/<url>`) answers with a `302`. The default first tier (httpx) doesn't follow redirects, so a default fetch returns the `302`, with the target in `redirect_to`, rather than the page.
+- An undated snapshot URL (`/web/2026/<url>`) answers with a `302`. Before 0.14.0 the default first tier (httpx) didn't follow redirects, so a default fetch returned the `302`, with the target in `redirect_to`, rather than the page; now it follows it (`--no-follow` gives the `302` back).
 - The availability API's `closest` capture was not the newest in that probe (its docs say a call without `timestamp` returns the most recent one; not re-checked here); the CDX API (`/cdx/search/cdx?url=<url>&output=json&limit=-1`) lists the newest last.
 - A dated snapshot URL serves the Wayback viewer page. The `id_` form (`/web/<timestamp>id_/<url>`) returns the original bytes.
 

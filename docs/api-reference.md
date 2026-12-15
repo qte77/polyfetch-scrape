@@ -10,7 +10,8 @@ fetch(url, *, method="GET", headers=None, timeout=30.0, retry=None,
       browser="chrome", wait_for_selector=None, tier=None,
       min_tier=None, max_tier=None, etag=None, last_modified=None,
       json=None, content=None, throttle=None, render=None,
-      pinned_ip=None, pinned_host=None, stream_to=None) -> Response
+      pinned_ip=None, pinned_host=None, stream_to=None,
+      follow_redirects=True, max_redirects=10) -> Response
       # tier pins one backend: "httpx"|"curl_cffi"|"patchright" (≡ min_tier==max_tier)
       # min_tier / max_tier → bound the fallback range: max_tier="curl_cffi" caps escalation
       #   (never launches the browser); min_tier="patchright" forces the JS tier
@@ -22,11 +23,22 @@ fetch(url, *, method="GET", headers=None, timeout=30.0, retry=None,
       #   pinned_host (httpx/curl_cffi only; both-or-neither; #240)
       # stream_to=Path → write a 2xx body to that file instead of memory (streamed on
       #   httpx/curl_cffi, #261; the rendered page after the render on patchright, #313)
+      # follow_redirects / max_redirects → follow a GET/HEAD's redirects on httpx/curl_cffi,
+      #   up to max_redirects hops (one more raises FetchError; #354)
 ```
 
 A single call runs the three-tier fallback chain (or the pinned `tier`) and returns a typed `Response` regardless of which backend succeeded.
 
 **Request bodies (`json` / `content`) use the httpx and curl_cffi tiers only.** The patchright tier is GET-only and cannot replay a body, so a body request that would otherwise escalate to patchright — or one pinned to `tier="patchright"` — raises `FetchError` instead of silently dropping the body. Passing both `json` and `content` also raises `FetchError`. POST is not idempotent, but body requests are still retried on the same connection/timeout + `retry_on_status` conditions as any other request.
+
+**Redirects are followed by default on the httpx and curl_cffi tiers** (#354, since 0.14.0; before, neither tier followed). Only a body-less `GET`/`HEAD` without a pin is followed, and only to an `http`/`https` `Location`; anything else comes back as the 3xx, with `redirect_to` set to the absolute `Location`, as does every 3xx with `follow_redirects=False`. Each hop:
+
+- counts toward `max_redirects` (default `10`; `0` or more): one hop past it raises `FetchError` (`too many redirects`), never a truncated result;
+- goes through `utils._ssrf.check_ssrf` before it is fetched, under the escalation-only model (an internal seed may reach internal hops; an external seed redirected to an internal address raises `FetchError`). The hop is checked but not pinned, so a name that resolves differently at connect time is not covered; `guarded_fetch` pins each hop for that;
+- drops `Authorization` and `Cookie` once it changes scheme, host or port. No cookie jar carries a `Set-Cookie` from one hop to the next;
+- is retried and escalated like a single request: a `FingerprintBlock` on any hop moves to the next tier, which starts again from `url`.
+
+The patchright tier follows as a browser does, as before. `Response.url` is where the chain ended; `permanent_redirect_to` is the end of the unbroken 301/308 run from the first hop (`None` when the first hop is temporary).
 
 **`pinned_ip`/`pinned_host` are opt-in, never a default** (#240): plain `fetch(url)` is unguarded, unchanged. They connect to the externally-verified `pinned_ip` while keeping SNI, the `Host` header, and `Response.url` on `pinned_host` — supported on the httpx and curl_cffi tiers only; passing either without the other, or either with `tier="patchright"` (or a tier range resolving to it), raises `FetchError`. `polyfetch_scrape.utils._ssrf.guarded_fetch` (internal) is the caller that computes and threads these per hop — see `docs/architecture.md`'s `utils/_ssrf.py` entry.
 
@@ -41,7 +53,7 @@ A single call runs the three-tier fallback chain (or the pinned `tier`) and retu
 - The parent directory must exist and the target must not be a directory (`FetchError` before any request otherwise); an existing file at the target is replaced only by a complete download (the temp file is `fsync`ed before the rename, so the target never holds unflushed data), and the saved file gets the same mode a plain write would. A symlinked target is replaced by a regular file; the file it pointed to is left untouched. A local disk error (create, write, flush, close, rename, temp-file removal) raises `FetchError` and is not retried. There is no size cap, as with a buffered body.
 - The CLI exposes it as `polyfetch fetch <url> --output FILE` (below); `--show-body` still buffers.
 
-CLI: `polyfetch fetch <url> --output FILE` saves like `stream_to=` (exit `1` and no partial file on any failure, an unfollowed redirect or a `304` included; `--json` adds `saved_to`/`saved_size`/`saved_sha256`; #303). `polyfetch fetch <url> [--device NAME] [--viewport WxH] [--color-scheme light|dark|no-preference] [--user-agent STR] [--locale STR] [--video-out DIR] [--har-out FILE] [--headed] [--browser-arg FLAG]... [--storage-state FILE]` — the patchright-tier emulation/video/HAR/launch/session flags (`--headed` launches Chromium headed instead of headless; default headless — clears some anti-bot challenges a headless launch never does, #190; `--browser-arg` passes an extra Chromium flag through, repeatable, #333; `--storage-state FILE` resumes a session from a saved Playwright storage-state JSON file, #200); `--json` additionally surfaces `screenshot_b64` (PNG), `video_path` and `har_path` (recordings) when requested, and `request_user_agent` (the UA actually sent, when cheaply knowable — on `fetch` and every `bulk` line; #198). `[--json-body VALUE | --data VALUE]` attach a request body (`VALUE` is a literal string, `@path`, or `@-` for stdin) — mutually exclusive, httpx/curl_cffi-tier only. `cookies=`/`extra_http_headers=` are Python-API-only (`render_session`/`RenderOptions`) — no CLI flag shape fits a cookie list or a repeatable header yet. Full flag list: [USING.md](../USING.md).
+CLI: `polyfetch fetch <url> --output FILE` saves like `stream_to=` (exit `1` and no partial file on any failure, an unfollowed redirect or a `304` included; `--json` adds `saved_to`/`saved_size`/`saved_sha256`; #303). `polyfetch fetch <url> [--no-follow] [--max-redirects N]` map to `follow_redirects=False` / `max_redirects=N` (`fetch` only; `bulk` always follows; #354). `polyfetch fetch <url> [--device NAME] [--viewport WxH] [--color-scheme light|dark|no-preference] [--user-agent STR] [--locale STR] [--video-out DIR] [--har-out FILE] [--headed] [--browser-arg FLAG]... [--storage-state FILE]` — the patchright-tier emulation/video/HAR/launch/session flags (`--headed` launches Chromium headed instead of headless; default headless — clears some anti-bot challenges a headless launch never does, #190; `--browser-arg` passes an extra Chromium flag through, repeatable, #333; `--storage-state FILE` resumes a session from a saved Playwright storage-state JSON file, #200); `--json` additionally surfaces `screenshot_b64` (PNG), `video_path` and `har_path` (recordings) when requested, and `request_user_agent` (the UA actually sent, when cheaply knowable — on `fetch` and every `bulk` line; #198). `[--json-body VALUE | --data VALUE]` attach a request body (`VALUE` is a literal string, `@path`, or `@-` for stdin) — mutually exclusive, httpx/curl_cffi-tier only. `cookies=`/`extra_http_headers=` are Python-API-only (`render_session`/`RenderOptions`) — no CLI flag shape fits a cookie list or a repeatable header yet. Full flag list: [USING.md](../USING.md).
 
 ## Throttle (optional per-host rate limit)
 
@@ -286,8 +298,9 @@ Response(
     saved_size=None,
     saved_sha256=None,
 )
-# permanent_redirect_to: Location target on a 301/308, so callers can update stored URLs
-# redirect_to: Location target on ANY unfollowed 3xx (incl. temporary 302/303/307), else None
+# permanent_redirect_to: the URL to store instead of the requested one — the end of the
+#   unbroken 301/308 run from the first followed hop, or an unfollowed 301/308's Location
+# redirect_to: absolute Location target on ANY unfollowed 3xx (incl. 302/303/307), else None
 # saved_to / saved_size / saved_sha256: with fetch(stream_to=Path), the file the 2xx body was
 #   saved to, its byte count and hex SHA-256 (body is then b""); None otherwise (#261)
 # screenshot: PNG bytes when requested on the patchright tier, else None
