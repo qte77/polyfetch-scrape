@@ -36,7 +36,7 @@ A single call runs the three-tier fallback chain (or the pinned `tier`) and retu
 
 - **httpx and curl_cffi:** it bounds the whole attempt: connect, headers and body, saved to `stream_to` or not (#394; before, httpx applied it to each read, so a body sent a byte at a time ran far past it). curl_cffi sets libcurl's whole-transfer timeout (`CURLOPT_TIMEOUT_MS`), which also ends a stall. httpx checks the deadline as each body chunk arrives, so two cases can run longer there: a stall at the deadline ends at httpx's per-read limit (at worst about twice `timeout`), and headers sent very slowly are bounded per read only.
 - **patchright:** it bounds each browser step: the navigation, each action and each wait gets its own `timeout`, so a whole render can take longer.
-- **`timeout=0`** means no limit on every tier (curl_cffi's 1 s low-speed abort still applies). A negative `timeout` is rejected by libcurl and ends as a `FetchError` on curl_cffi.
+- **`timeout=0`** means no limit on every tier (curl_cffi's 1 s low-speed abort still applies). A negative `timeout` is rejected up front with a `FetchError` before any tier runs, and the CLI's `--timeout` on `fetch` and `bulk` takes only 0 or more (#412).
 
 Size `timeout` to the whole download: the default `30.0` ends a large file on httpx and curl_cffi, streamed or not.
 

@@ -284,7 +284,7 @@ _TIMEOUT_HELP = (
 def fetch_cmd(
     url: str,
     method: str = "GET",
-    timeout: Annotated[float, typer.Option(help=_TIMEOUT_HELP)] = 30.0,
+    timeout: Annotated[float, typer.Option(help=_TIMEOUT_HELP, min=0)] = 30.0,
     max_attempts: int = 3,
     browser: Annotated[
         _BrowserChoice,
@@ -731,7 +731,7 @@ def _run_pool(
 def bulk(
     file: Path,
     workers: int = 1,
-    timeout: Annotated[float, typer.Option(help=_TIMEOUT_HELP)] = 30.0,
+    timeout: Annotated[float, typer.Option(help=_TIMEOUT_HELP, min=0)] = 30.0,
     max_attempts: int = 3,
     delay: Annotated[
         float,

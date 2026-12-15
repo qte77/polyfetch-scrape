@@ -96,6 +96,8 @@ def fetch(
 ) -> Response:
     if json is not None and content is not None:
         raise FetchError("provide either json or content, not both")
+    if timeout < 0:  # httpx raised a raw ValueError (#412)
+        raise FetchError(f"timeout must be 0 or more, got {timeout}")
     if max_redirects < 0:
         raise FetchError(f"max_redirects must be 0 or more, got {max_redirects}")
     if max_bytes < 0:
