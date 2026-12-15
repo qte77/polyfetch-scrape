@@ -44,9 +44,10 @@ class Response:
     network_log_truncated: bool = False
     # Named PNGs from RenderOptions.screenshots (patchright tier); empty otherwise.
     screenshots: dict[str, bytes] = field(default_factory=dict[str, bytes])
-    # The absolute Location target of ANY unfollowed 3xx (301/302/303/307/308); None otherwise
-    # (#260). fetch() follows a GET/HEAD by default (#354), so this is set with
-    # follow_redirects=False, on a body request, or on a non-http(s) Location.
+    # The absolute Location target of an unfollowed redirect (301/302/303/307/308; a Location
+    # on a 300 or 304 is not one); None otherwise (#260). fetch() follows a GET/HEAD by
+    # default (#354), so this is set with follow_redirects=False, on a body request, or on a
+    # non-http(s) Location.
     redirect_to: str | None = None
     # fetch(stream_to=Path) (#261): the body went to this file instead of memory, so ``body``
     # is b"". Set only after a complete, non-empty 2xx was moved onto the path; None otherwise.

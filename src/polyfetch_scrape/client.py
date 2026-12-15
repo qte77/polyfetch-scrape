@@ -6,6 +6,7 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from polyfetch_scrape._backends import (
+    REDIRECT_STATUSES,
     FingerprintBlock,
     curl_backend,
     httpx_backend,
@@ -56,7 +57,6 @@ _TIER_ORDER: tuple[Tier, ...] = ("httpx", "curl_cffi", "patchright")
 
 
 _FOLLOW_METHODS = frozenset({"GET", "HEAD"})
-_FOLLOW_STATUSES = frozenset({301, 302, 303, 307, 308})
 # Dropped on a hop that changes scheme, host or port: credentials, and a caller-set Host
 # that would name the old server.
 _ORIGIN_BOUND_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie", "host"})
@@ -263,7 +263,7 @@ def _follow(
     permanent: str | None = None
     in_permanent_run = True
     hops = 0
-    while resp.status in _FOLLOW_STATUSES and resp.redirect_to is not None:
+    while resp.status in REDIRECT_STATUSES and resp.redirect_to is not None:
         target = resp.redirect_to
         origin = _hop_origin(target)
         if origin[0] not in ("http", "https"):

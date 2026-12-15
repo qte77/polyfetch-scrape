@@ -232,7 +232,7 @@ def guarded_fetch(
     is verified via :func:`resolve_pinned` and threaded straight into that hop's
     ``fetch()`` call as ``pinned_ip``/``pinned_host`` — closing both the DNS-rebinding
     TOCTOU (gap 1) and the post-hoc-only redirect check on curl_cffi (gap 2). Follows
-    up to ``max_redirects`` hops (``Response.redirect_to`` — any unfollowed 3xx, a
+    up to ``max_redirects`` hops (``Response.redirect_to`` — any unfollowed redirect, a
     superset of ``permanent_redirect_to``, #260); raises ``FetchError`` past that — a
     hop-count overrun is a different failure class than a block (the chain never left
     verified-external addresses), so it is swallowable the same way a 404 is by the

@@ -50,16 +50,25 @@ def permanent_redirect_target(status: int, headers: Mapping[str, str], base_url:
     return redirect_target(status, headers, base_url)
 
 
+# RFC 9110 §15.4: the statuses whose Location is a redirect. 300 (a choice) and 304 (a cache
+# answer) are 3xx too, but their Location is not a redirect.
+REDIRECT_STATUSES: frozenset[int] = frozenset({301, 302, 303, 307, 308})
+
+
 def redirect_target(status: int, headers: Mapping[str, str], base_url: str) -> str | None:
-    """Return the ``Location`` target for any 3xx redirect, else None (#260).
+    """Return the ``Location`` target for a redirect status, else None (#260).
 
     A relative ``Location`` is resolved against ``base_url``, the URL that answered (#354).
+    One that can't be resolved (a broken IPv6 host) comes back as sent, unresolved.
     """
-    if not 300 <= status < 400:
+    if status not in REDIRECT_STATUSES:
         return None
     for key, value in headers.items():
         if key.lower() == "location":
-            return urljoin(base_url, value)
+            try:
+                return urljoin(base_url, value)
+            except ValueError:
+                return value
     return None
 
 
