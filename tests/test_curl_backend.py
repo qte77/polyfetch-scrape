@@ -28,7 +28,8 @@ def _fake_response(
 ) -> MagicMock:
     resp = MagicMock(spec=curl_requests.Response)
     resp.status_code = status
-    resp.content = body
+    # Every request streams (#395); a fresh iterator per read, since retries reuse the fake.
+    resp.iter_content.side_effect = lambda *_a, **_k: iter([body] if body else [])
     resp.headers = dict(headers or {})
     resp.url = url
     resp.primary_ip = primary_ip
@@ -88,7 +89,9 @@ def test_curl_backend_returns_response_on_200(monkeypatch: pytest.MonkeyPatch) -
     assert resp.body == b"ok"
     assert resp.content_type == "text/plain"
     assert resp.backend == "curl_cffi"
-    session_cls.assert_called_once_with(impersonate="chrome")
+    session_cls.assert_called_once_with(
+        impersonate="chrome", curl_options={CurlOpt.TIMEOUT_MS: 5000}
+    )
 
 
 def test_curl_backend_response_user_agent_is_none_without_override(
@@ -162,7 +165,9 @@ def test_curl_backend_passes_firefox_profile(monkeypatch: pytest.MonkeyPatch) ->
         browser="firefox",
     )
 
-    session_cls.assert_called_once_with(impersonate="firefox")
+    session_cls.assert_called_once_with(
+        impersonate="firefox", curl_options={CurlOpt.TIMEOUT_MS: 5000}
+    )
 
 
 def test_curl_backend_raises_fetcherror_after_exhaust(
@@ -514,7 +519,7 @@ def test_curl_backend_pins_via_curl_options_resolve_and_disables_redirects(
     )
 
     session_kwargs = session_cls.call_args.kwargs
-    assert session_kwargs["curl_options"] == {CurlOpt.RESOLVE: ["public.test:443:93.184.216.34"]}
+    assert session_kwargs["curl_options"][CurlOpt.RESOLVE] == ["public.test:443:93.184.216.34"]
     assert session_kwargs["trust_env"] is False
     request_kwargs = session_cls.return_value.request.call_args.kwargs
     assert request_kwargs["allow_redirects"] is False
@@ -538,7 +543,7 @@ def test_curl_backend_pin_resolve_uses_the_urls_own_port_when_explicit(
     )
 
     session_kwargs = session_cls.call_args.kwargs
-    assert session_kwargs["curl_options"] == {CurlOpt.RESOLVE: ["public.test:8080:93.184.216.34"]}
+    assert session_kwargs["curl_options"][CurlOpt.RESOLVE] == ["public.test:8080:93.184.216.34"]
 
 
 def test_curl_backend_unpinned_path_omits_resolve_but_never_follows_redirects(
@@ -556,7 +561,7 @@ def test_curl_backend_unpinned_path_omits_resolve_but_never_follows_redirects(
     )
 
     session_kwargs = session_cls.call_args.kwargs
-    assert "curl_options" not in session_kwargs
+    assert CurlOpt.RESOLVE not in session_kwargs["curl_options"]
     assert "trust_env" not in session_kwargs
     request_kwargs = session_cls.return_value.request.call_args.kwargs
     # #357: both HTTP tiers return a 3xx unfollowed, pinned or not.
@@ -582,7 +587,7 @@ def test_curl_backend_resolve_entry_brackets_an_ipv6_pinned_address(
     )
 
     session_kwargs = session_cls.call_args.kwargs
-    assert session_kwargs["curl_options"] == {CurlOpt.RESOLVE: [f"public.test:443:[{ipv6}]"]}
+    assert session_kwargs["curl_options"][CurlOpt.RESOLVE] == [f"public.test:443:[{ipv6}]"]
 
 
 def test_curl_backend_resolve_entry_idna_encodes_a_unicode_pinned_host(
@@ -607,7 +612,7 @@ def test_curl_backend_resolve_entry_idna_encodes_a_unicode_pinned_host(
     )
 
     session_kwargs = session_cls.call_args.kwargs
-    assert session_kwargs["curl_options"] == {CurlOpt.RESOLVE: [f"{ascii_host}:443:93.184.216.34"]}
+    assert session_kwargs["curl_options"][CurlOpt.RESOLVE] == [f"{ascii_host}:443:93.184.216.34"]
 
 
 def test_curl_backend_raises_when_primary_ip_does_not_match_the_pin(

@@ -16,7 +16,7 @@ from patchright.sync_api import Error as PwError
 
 from polyfetch_scrape._backends.patchright_backend import available_devices, is_no_display_error
 from polyfetch_scrape._platform import MUSL_UNSUPPORTED_MSG, is_musl
-from polyfetch_scrape.client import Browser, Tier, fetch
+from polyfetch_scrape.client import DEFAULT_MAX_BYTES, Browser, Tier, fetch
 from polyfetch_scrape.errors import AuthRequired, FetchError, GoneError, LegalBlock
 from polyfetch_scrape.render_options import ColorScheme, RenderOptions
 from polyfetch_scrape.render_session import RenderSession, render_session
@@ -482,6 +482,15 @@ def fetch_cmd(
             "--max-redirects", help="Most redirects to follow; one more is an error.", min=0
         ),
     ] = 10,
+    max_bytes: Annotated[
+        int,
+        typer.Option(
+            "--max-bytes",
+            help="Largest decoded body held in memory; past it the fetch fails. "
+            "0 = no cap. --output is not capped.",
+            min=0,
+        ),
+    ] = DEFAULT_MAX_BYTES,
 ) -> None:
     """Fetch a single URL through the fallback chain."""
     if output is not None and show_body:
@@ -532,6 +541,7 @@ def fetch_cmd(
             stream_to=output,
             follow_redirects=follow,
             max_redirects=max_redirects,
+            max_bytes=max_bytes,
         )
     except ValueError as exc:  # bad argument (e.g. unknown device preset) — not a fetch failure
         raise typer.BadParameter(str(exc)) from exc

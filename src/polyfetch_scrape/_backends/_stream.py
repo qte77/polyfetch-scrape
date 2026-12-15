@@ -31,6 +31,32 @@ def read_excerpt(chunks: Iterable[bytes]) -> bytes:
     return bytes(buf[:_EXCERPT_BYTES])
 
 
+def check_body_size(size: int, max_bytes: int, url: str) -> None:
+    """Raise once a decoded body passes ``max_bytes`` (#395); ``0`` means no cap.
+
+    Every retry or tier would get the same body, so this is a ``FetchError`` (not a
+    ``FingerprintBlock``): the fetch ends.
+    """
+    if max_bytes and size > max_bytes:
+        raise FetchError(
+            f"response body passed max_bytes={max_bytes} (decoded size); "
+            f"raise max_bytes (0 = no cap) or use stream_to to save it to disk: {url}"
+        )
+
+
+def read_capped(chunks: Iterable[bytes], max_bytes: int, url: str) -> bytes:
+    """Read a whole decoded body into memory, stopping at the first chunk past ``max_bytes``.
+
+    ``chunks`` are decoded bytes, so a small compressed body that inflates past the cap
+    is stopped too.
+    """
+    buf = bytearray()
+    for chunk in chunks:
+        buf += chunk
+        check_body_size(len(buf), max_bytes, url)
+    return bytes(buf)
+
+
 def save_streamed_body(
     method: str,
     status: int,

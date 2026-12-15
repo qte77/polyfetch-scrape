@@ -12,7 +12,7 @@ from polyfetch_scrape._backends import (
     httpx_backend,
     patchright_backend,
 )
-from polyfetch_scrape._backends._stream import save_body
+from polyfetch_scrape._backends._stream import check_body_size, save_body
 from polyfetch_scrape.errors import AuthRequired, BrowserCrashed, FetchError, GoneError, LegalBlock
 from polyfetch_scrape.render_options import RenderAction, RenderOptions, Screenshot
 from polyfetch_scrape.response import Response
@@ -55,6 +55,9 @@ _PIN_ON_PATCHRIGHT_MSG = (
 # select a contiguous slice of this order (see #80).
 _TIER_ORDER: tuple[Tier, ...] = ("httpx", "curl_cffi", "patchright")
 
+# Default cap on a decoded body read into memory (#395); 0 turns it off.
+DEFAULT_MAX_BYTES = 100 * 1024 * 1024
+
 
 _FOLLOW_METHODS = frozenset({"GET", "HEAD"})
 # Dropped on a hop that changes scheme, host or port: credentials, and a caller-set Host
@@ -89,11 +92,14 @@ def fetch(
     stream_to: Path | None = None,
     follow_redirects: bool = True,
     max_redirects: int = 10,
+    max_bytes: int = DEFAULT_MAX_BYTES,
 ) -> Response:
     if json is not None and content is not None:
         raise FetchError("provide either json or content, not both")
     if max_redirects < 0:
         raise FetchError(f"max_redirects must be 0 or more, got {max_redirects}")
+    if max_bytes < 0:
+        raise FetchError(f"max_bytes must be 0 or more, got {max_bytes}")
     if (pinned_ip is None) != (pinned_host is None):
         raise FetchError("pass both pinned_ip and pinned_host, or neither")
     if stream_to is not None:
@@ -137,6 +143,7 @@ def fetch(
         pinned_host,
         stream_to,
         max_redirects if follow else None,
+        max_bytes,
     )
 
 
@@ -199,6 +206,7 @@ def _run_chain(
     pinned_host: str | None,
     stream_to: Path | None,
     max_redirects: int | None,
+    max_bytes: int,
 ) -> Response:
     """Walk the active tier range: escalate on FingerprintBlock; the last tier's error surfaces.
 
@@ -221,6 +229,7 @@ def _run_chain(
             pinned_ip,
             pinned_host,
             stream_to,
+            max_bytes,
         )
 
     def run(tier: Tier) -> Response:
@@ -330,9 +339,11 @@ def _dispatch(
     pinned_ip: str | None,
     pinned_host: str | None,
     stream_to: Path | None,
+    max_bytes: int,
 ) -> Response:
-    """Call one backend. Patchright is GET-only and cannot carry a request body or a pin
-    (no per-hop pinning primitive — see utils/_ssrf.py's module docstring)."""
+    """Call one backend. ``max_bytes`` caps a body held in memory, never ``stream_to``.
+    Patchright is GET-only and cannot carry a request body or a pin (no per-hop pinning
+    primitive — see utils/_ssrf.py's module docstring)."""
     if tier == "httpx":
         return httpx_backend.attempt(
             method,
@@ -345,6 +356,7 @@ def _dispatch(
             pinned_ip=pinned_ip,
             pinned_host=pinned_host,
             stream_to=stream_to,
+            max_bytes=max_bytes,
         )
     if tier == "curl_cffi":
         return curl_backend.attempt(
@@ -359,13 +371,18 @@ def _dispatch(
             pinned_ip=pinned_ip,
             pinned_host=pinned_host,
             stream_to=stream_to,
+            max_bytes=max_bytes,
         )
     if json is not None or content is not None:
         raise FetchError(_BODY_ON_PATCHRIGHT_MSG.format(url=url))
     if pinned_ip is not None:
         raise FetchError(_PIN_ON_PATCHRIGHT_MSG.format(url=url))
     resp = patchright_backend.attempt(method, url, headers, timeout, policy, render=render)
-    return resp if stream_to is None else _save_rendered(resp, stream_to, url)
+    if stream_to is not None:
+        return _save_rendered(resp, stream_to, url)
+    # The browser has already loaded the page; this caps what fetch() hands back.
+    check_body_size(len(resp.body), max_bytes, url)
+    return resp
 
 
 def _save_rendered(resp: Response, stream_to: Path, url: str) -> Response:
