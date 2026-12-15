@@ -23,7 +23,7 @@ from polyfetch_scrape._backends import (
     redirect_target,
     unsuccessful_status_error,
 )
-from polyfetch_scrape._backends._stream import read_excerpt, save_streamed_body
+from polyfetch_scrape._backends._stream import read_capped, read_excerpt, save_streamed_body
 from polyfetch_scrape.errors import FetchError
 from polyfetch_scrape.response import Response
 from polyfetch_scrape.retry import RetryPolicy, next_delay, parse_retry_after, should_retry
@@ -60,12 +60,11 @@ def attempt(
     pinned_ip: str | None = None,
     pinned_host: str | None = None,
     stream_to: Path | None = None,
+    max_bytes: int = 0,
 ) -> Response:
     last = _Attempt(None, None, None)
     session_cls = cast(Any, curl_requests).Session
-    session_kwargs = _session_kwargs(url, pinned_ip, pinned_host)
-    if stream_to is not None:
-        session_kwargs = _with_total_timeout(session_kwargs, timeout)
+    session_kwargs = _with_total_timeout(_session_kwargs(url, pinned_ip, pinned_host), timeout)
 
     with session_cls(impersonate=browser, **session_kwargs) as session:
         for attempt_idx in range(policy.max_attempts):
@@ -80,6 +79,7 @@ def attempt(
                 content,
                 pinned_ip,
                 stream_to,
+                max_bytes,
             )
             if last.response is not None:
                 return last.response
@@ -137,16 +137,16 @@ def _attempt_once(
     content: bytes | None = None,
     pinned_ip: str | None = None,
     stream_to: Path | None = None,
+    max_bytes: int = 0,
 ) -> _Attempt:
     # allow_redirects IS a .request() parameter (unlike curl_options, see
     # _session_kwargs). False on every path (#357): the raw 3xx comes back with
     # redirect_to, as on the httpx tier, instead of libcurl auto-following onto an
     # unchecked address (or a sign-in page saved as the requested document).
-    request_kwargs: dict[str, Any] = {"allow_redirects": False}
-    deadline = 0.0
-    if stream_to is not None:
-        request_kwargs["stream"] = True
-        deadline = _monotonic() + timeout if _total_timeout_ms(timeout) > 0 else math.inf
+    # stream=True on every request (#395): the body is read here, chunk by chunk, so a
+    # buffered read can stop at max_bytes and an error body at the diagnostics cap.
+    request_kwargs: dict[str, Any] = {"allow_redirects": False, "stream": True}
+    deadline = _monotonic() + timeout if _total_timeout_ms(timeout) > 0 else math.inf
     try:
         http_resp = session.request(
             method,
@@ -160,11 +160,18 @@ def _attempt_once(
     except Exception as exc:  # curl_cffi raises a wide error hierarchy
         return _Attempt(None, None, exc)
 
-    if stream_to is None:
-        return _settle(http_resp, method, url, headers, policy, pinned_ip)
     try:
         return _settle(
-            http_resp, method, url, headers, policy, pinned_ip, stream_to, deadline, timeout
+            http_resp,
+            method,
+            url,
+            headers,
+            policy,
+            pinned_ip,
+            stream_to,
+            deadline,
+            timeout,
+            max_bytes,
         )
     except FetchError:
         raise
@@ -182,11 +189,13 @@ def _settle(
     policy: RetryPolicy,
     pinned_ip: str | None,
     stream_to: Path | None = None,
-    deadline: float = 0.0,
+    deadline: float = math.inf,
     timeout: float = 0.0,
+    max_bytes: int = 0,
 ) -> _Attempt:
-    """Classify a received response. When streaming, only a 2xx body is ever read in full,
-    and only into ``stream_to``; error bodies are read up to the diagnostics cap."""
+    """Classify a received response. Only a 2xx body is ever read in full: into
+    ``stream_to``, or into memory up to ``max_bytes``; error bodies are read up to the
+    diagnostics cap."""
     if pinned_ip is not None:
         _verify_connected_to_pin(http_resp, pinned_ip, url)
 
@@ -194,7 +203,7 @@ def _settle(
     if should_retry(status, policy) or status in _FINGERPRINT_STATUSES:
         retry_after = parse_retry_after(http_resp.headers.get("retry-after"))
         resp_headers, body_excerpt = bounded_diagnostics(
-            dict(http_resp.headers), _diagnostic_body(http_resp, stream_to, deadline, timeout, url)
+            dict(http_resp.headers), _diagnostic_body(http_resp, deadline, timeout, url)
         )
         return _Attempt(None, status, None, retry_after, resp_headers, body_excerpt)
 
@@ -204,13 +213,13 @@ def _settle(
             status,
             url,
             dict(http_resp.headers),
-            _diagnostic_body(http_resp, stream_to, deadline, timeout, url),
+            _diagnostic_body(http_resp, deadline, timeout, url),
         )
     user_agent = _header_value(headers, "user-agent")
+    chunks = _within_deadline(http_resp.iter_content(), deadline, timeout, url)
     if stream_to is not None:
-        chunks = _within_deadline(http_resp.iter_content(), deadline, timeout, url)
         return _settle_streamed(http_resp, method, url, user_agent, chunks, stream_to)
-    resp = _to_response(http_resp, url, user_agent, bytes(http_resp.content))
+    resp = _to_response(http_resp, url, user_agent, read_capped(chunks, max_bytes, url))
     if is_suspected_soft_block(method, resp.status, resp.body, resp.content_type, resp.headers):
         resp_headers, excerpt = bounded_diagnostics(resp.headers, resp.body)
         return _Attempt(None, status, None, None, resp_headers, excerpt, soft_block=True)
@@ -256,11 +265,7 @@ def _within_deadline(
         yield chunk
 
 
-def _diagnostic_body(
-    http_resp: Any, stream_to: Path | None, deadline: float, timeout: float, url: str
-) -> bytes:
-    if stream_to is None:
-        return bytes(http_resp.content)
+def _diagnostic_body(http_resp: Any, deadline: float, timeout: float, url: str) -> bytes:
     # An error/retry body is held to the same deadline as a 2xx one (#302 review).
     return read_excerpt(_within_deadline(http_resp.iter_content(), deadline, timeout, url))
 
@@ -320,10 +325,10 @@ def _total_timeout_ms(timeout: float) -> int:
 
 
 def _with_total_timeout(session_kwargs: dict[str, Any], timeout: float) -> dict[str, Any]:
-    """Add libcurl's whole-transfer ``CURLOPT_TIMEOUT_MS`` for a streamed session.
+    """Add libcurl's whole-transfer ``CURLOPT_TIMEOUT_MS``; every request streams (#395).
 
-    Measured on curl_cffi 0.17.0: a buffered request is capped at ``timeout`` overall, but
-    a ``stream=True`` one is not; a stall after the first bytes then ends only through
+    Measured on curl_cffi 0.17.0: a non-streamed request is capped at ``timeout`` overall,
+    but a ``stream=True`` one is not; a stall after the first bytes then ends only through
     curl's low-speed abort, about ``timeout`` + 6 s later. As a ``Session`` constructor
     ``curl_options`` entry it does apply to streamed transfers (stall-after-data ended at
     ``timeout``). Merged with any pin options from :func:`_session_kwargs`.

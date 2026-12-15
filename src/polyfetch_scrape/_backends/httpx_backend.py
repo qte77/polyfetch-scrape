@@ -21,7 +21,7 @@ from polyfetch_scrape._backends import (
     redirect_target,
     unsuccessful_status_error,
 )
-from polyfetch_scrape._backends._stream import read_excerpt, save_streamed_body
+from polyfetch_scrape._backends._stream import read_capped, read_excerpt, save_streamed_body
 from polyfetch_scrape.errors import FetchError
 from polyfetch_scrape.response import Response
 from polyfetch_scrape.retry import RetryPolicy, next_delay, parse_retry_after, should_retry
@@ -81,6 +81,7 @@ def attempt(
     pinned_ip: str | None = None,
     pinned_host: str | None = None,
     stream_to: Path | None = None,
+    max_bytes: int = 0,
 ) -> Response:
     last = _Attempt(None, None, None)
     client_kwargs: dict[str, Any] = {"timeout": timeout}
@@ -107,6 +108,7 @@ def attempt(
                 pinned_ip,
                 pinned_host,
                 stream_to,
+                max_bytes,
             )
             if last.response is not None:
                 return last.response
@@ -170,31 +172,24 @@ def _attempt_once(
     pinned_ip: str | None = None,
     pinned_host: str | None = None,
     stream_to: Path | None = None,
+    max_bytes: int = 0,
 ) -> _Attempt:
     request_headers = _with_default_headers(headers)
     connect_url, request_headers, extensions = _pinned_connect(
         url, pinned_ip, pinned_host, request_headers
     )
     try:
-        if stream_to is None:
-            http_resp = client.request(
-                method,
-                connect_url,
-                headers=request_headers,
-                json=json,
-                content=content,
-                extensions=extensions,
-            )
-        else:
-            request = client.build_request(
-                method,
-                connect_url,
-                headers=request_headers,
-                json=json,
-                content=content,
-                extensions=extensions,
-            )
-            http_resp = client.send(request, stream=True)
+        # Always streamed: the body is read here, chunk by chunk, so a buffered read
+        # can stop at max_bytes (#395) and an error body at the diagnostics cap.
+        request = client.build_request(
+            method,
+            connect_url,
+            headers=request_headers,
+            json=json,
+            content=content,
+            extensions=extensions,
+        )
+        http_resp = client.send(request, stream=True)
     except httpx.TransportError as exc:
         return _Attempt(None, None, exc)
     except httpx.InvalidURL as exc:
@@ -206,8 +201,17 @@ def _attempt_once(
 
     try:
         requested_url = url if pinned_ip is not None else None
-        return _settle(http_resp, method, url, policy, request_headers, requested_url, stream_to)
-    except httpx.TransportError as exc:  # mid-body, only possible when streaming
+        return _settle(
+            http_resp,
+            method,
+            url,
+            policy,
+            request_headers,
+            requested_url,
+            stream_to,
+            max_bytes,
+        )
+    except httpx.TransportError as exc:  # mid-body
         return _Attempt(None, None, exc)
     finally:
         http_resp.close()
@@ -221,26 +225,29 @@ def _settle(
     request_headers: Mapping[str, str],
     requested_url: str | None,
     stream_to: Path | None,
+    max_bytes: int,
 ) -> _Attempt:
-    """Classify a received response. When streaming, only a 2xx body is ever read in full,
-    and only into ``stream_to``; error bodies are read up to the diagnostics cap."""
+    """Classify a received response. Only a 2xx body is ever read in full: into
+    ``stream_to``, or into memory up to ``max_bytes``; error bodies are read up to the
+    diagnostics cap."""
     status = http_resp.status_code
     if should_retry(status, policy) or status in _FINGERPRINT_STATUSES:
         retry_after = parse_retry_after(http_resp.headers.get("retry-after"))
         resp_headers, body_excerpt = bounded_diagnostics(
-            dict(http_resp.headers), _diagnostic_body(http_resp, stream_to)
+            dict(http_resp.headers), read_excerpt(http_resp.iter_bytes())
         )
         return _Attempt(None, status, None, retry_after, resp_headers, body_excerpt)
 
     raise_for_terminal_status(status, url)
     if not is_success_status(status):
         raise unsuccessful_status_error(
-            status, url, dict(http_resp.headers), _diagnostic_body(http_resp, stream_to)
+            status, url, dict(http_resp.headers), read_excerpt(http_resp.iter_bytes())
         )
     user_agent = _header_value(request_headers, "user-agent")
     if stream_to is not None:
         return _settle_streamed(http_resp, method, url, requested_url, user_agent, stream_to)
-    resp = _to_response(http_resp, requested_url, user_agent, http_resp.content)
+    body = read_capped(http_resp.iter_bytes(), max_bytes, url)
+    resp = _to_response(http_resp, requested_url, user_agent, body)
     if is_suspected_soft_block(method, resp.status, resp.body, resp.content_type, resp.headers):
         resp_headers, excerpt = bounded_diagnostics(resp.headers, resp.body)
         return _Attempt(None, resp.status, None, None, resp_headers, excerpt, soft_block=True)
@@ -271,10 +278,6 @@ def _settle_streamed(
     return _Attempt(
         replace(resp, saved_to=stream_to, saved_size=size, saved_sha256=sha256), None, None
     )
-
-
-def _diagnostic_body(http_resp: httpx.Response, stream_to: Path | None) -> bytes:
-    return http_resp.content if stream_to is None else read_excerpt(http_resp.iter_bytes())
 
 
 _DEFAULT_ACCEPT = (
