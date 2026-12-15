@@ -42,6 +42,10 @@ _REDIRECTS: dict[str, tuple[int, str]] = {
     "/to-other": (302, "{other}/ok"),
     "/to-file": (302, "file:///etc/hostname"),
     "/bad-port": (302, "http://127.0.0.1:99999/x"),
+    "/bad-v6": (302, "http://[::1/"),
+    "/to-js": (302, "javascript:alert(1)"),
+    "/s300": (300, "/ok"),
+    "/s304": (304, "/ok"),
 }
 
 
@@ -233,6 +237,36 @@ def test_unparseable_location_raises_fetch_error(
 
     with pytest.raises(FetchError, match="redirect"):
         fetch(f"{base}/bad-port", tier=tier, retry=_ONE)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("follow", [True, False])
+@pytest.mark.parametrize("path", ["/bad-port", "/bad-v6", "/to-js"])
+@pytest.mark.parametrize("tier", _TIERS)
+def test_odd_location_is_a_3xx_or_a_fetch_error(
+    servers: tuple[str, type[_Handler]], tier: str, path: str, follow: bool
+) -> None:
+    # Whatever a server puts in Location, the caller sees the 3xx or a FetchError,
+    # never a parser's own exception (ValueError, httpx.InvalidURL).
+    base, _ = servers
+
+    try:
+        resp = fetch(f"{base}{path}", tier=tier, retry=_ONE, follow_redirects=follow)  # type: ignore[arg-type]
+    except FetchError:
+        return
+    assert resp.status == 302
+
+
+@pytest.mark.parametrize("path", ["/s300", "/s304"])
+@pytest.mark.parametrize("tier", _TIERS)
+def test_location_on_300_or_304_is_not_a_redirect(
+    servers: tuple[str, type[_Handler]], tier: str, path: str
+) -> None:
+    base, _ = servers
+
+    resp = fetch(f"{base}{path}", tier=tier, retry=_ONE)  # type: ignore[arg-type]
+
+    assert resp.redirect_to is None
+    assert resp.permanent_redirect_to is None
 
 
 @pytest.mark.parametrize("tier", _TIERS)

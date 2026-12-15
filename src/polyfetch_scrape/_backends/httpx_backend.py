@@ -197,6 +197,12 @@ def _attempt_once(
             http_resp = client.send(request, stream=True)
     except httpx.TransportError as exc:
         return _Attempt(None, None, exc)
+    except httpx.InvalidURL as exc:
+        # httpx builds the next request from a 3xx Location even when not following, so a
+        # Location it can't parse (``javascript:...``) fails the send itself: the 3xx can't
+        # be returned. Every retry would get the same answer, so it ends at once.
+        msg = f"httpx could not parse a URL (the request's or a redirect Location): {exc}: {url}"
+        raise FetchError(msg) from exc
 
     try:
         requested_url = url if pinned_ip is not None else None
