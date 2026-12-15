@@ -1,7 +1,7 @@
 import ipaddress
 import math
 import time
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -23,7 +23,13 @@ from polyfetch_scrape._backends import (
     redirect_target,
     unsuccessful_status_error,
 )
-from polyfetch_scrape._backends._stream import read_capped, read_excerpt, save_streamed_body
+from polyfetch_scrape._backends._stream import (
+    deadline_for,
+    read_capped,
+    read_excerpt,
+    save_streamed_body,
+    within_deadline,
+)
 from polyfetch_scrape.errors import FetchError
 from polyfetch_scrape.response import Response
 from polyfetch_scrape.retry import RetryPolicy, next_delay, parse_retry_after, should_retry
@@ -31,9 +37,6 @@ from polyfetch_scrape.retry import RetryPolicy, next_delay, parse_retry_after, s
 Browser = Literal["chrome", "firefox"]
 
 _FINGERPRINT_STATUSES: frozenset[int] = frozenset({403})
-
-# This module's own clock reference, so a test can drive it without moving the global one.
-_monotonic = time.monotonic
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,7 +149,7 @@ def _attempt_once(
     # stream=True on every request (#395): the body is read here, chunk by chunk, so a
     # buffered read can stop at max_bytes and an error body at the diagnostics cap.
     request_kwargs: dict[str, Any] = {"allow_redirects": False, "stream": True}
-    deadline = _monotonic() + timeout if _total_timeout_ms(timeout) > 0 else math.inf
+    deadline = deadline_for(timeout)
     try:
         http_resp = session.request(
             method,
@@ -203,7 +206,7 @@ def _settle(
     if should_retry(status, policy) or status in _FINGERPRINT_STATUSES:
         retry_after = parse_retry_after(http_resp.headers.get("retry-after"))
         resp_headers, body_excerpt = bounded_diagnostics(
-            dict(http_resp.headers), _diagnostic_body(http_resp, deadline, timeout, url)
+            dict(http_resp.headers), _diagnostic_body(http_resp, deadline, timeout)
         )
         return _Attempt(None, status, None, retry_after, resp_headers, body_excerpt)
 
@@ -213,10 +216,10 @@ def _settle(
             status,
             url,
             dict(http_resp.headers),
-            _diagnostic_body(http_resp, deadline, timeout, url),
+            _diagnostic_body(http_resp, deadline, timeout),
         )
     user_agent = _header_value(headers, "user-agent")
-    chunks = _within_deadline(http_resp.iter_content(), deadline, timeout, url)
+    chunks = within_deadline(http_resp.iter_content(), deadline, timeout)
     if stream_to is not None:
         return _settle_streamed(http_resp, method, url, user_agent, chunks, stream_to)
     resp = _to_response(http_resp, url, user_agent, read_capped(chunks, max_bytes, url))
@@ -250,24 +253,9 @@ def _settle_streamed(
     )
 
 
-def _within_deadline(
-    chunks: Iterable[bytes], deadline: float, timeout: float, url: str
-) -> Iterator[bytes]:
-    """Check the buffered total-transfer cap between chunks when streaming (#261).
-
-    libcurl's own ``CURLOPT_TIMEOUT_MS`` (:func:`_with_total_timeout`) is the primary
-    bound and also covers a stall, where no chunk arrives to check; this check keeps the
-    cap independent of curl_cffi honouring that option on every code path.
-    """
-    for chunk in chunks:
-        if _monotonic() > deadline:
-            raise TimeoutError(f"curl_cffi stream exceeded timeout={timeout}s: {url}")
-        yield chunk
-
-
-def _diagnostic_body(http_resp: Any, deadline: float, timeout: float, url: str) -> bytes:
+def _diagnostic_body(http_resp: Any, deadline: float, timeout: float) -> bytes:
     # An error/retry body is held to the same deadline as a 2xx one (#302 review).
-    return read_excerpt(_within_deadline(http_resp.iter_content(), deadline, timeout, url))
+    return read_excerpt(within_deadline(http_resp.iter_content(), deadline, timeout))
 
 
 def _session_kwargs(url: str, pinned_ip: str | None, pinned_host: str | None) -> dict[str, Any]:
