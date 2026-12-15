@@ -11,6 +11,7 @@ import socket
 import threading
 from collections.abc import Iterator
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 from typer.testing import CliRunner
@@ -40,6 +41,7 @@ _REDIRECTS: dict[str, tuple[int, str]] = {
     "/cross-origin": (302, "{other}/echo"),
     "/to-other": (302, "{other}/ok"),
     "/to-file": (302, "file:///etc/hostname"),
+    "/bad-port": (302, "http://127.0.0.1:99999/x"),
 }
 
 
@@ -187,7 +189,13 @@ def test_permanent_redirect_to_is_the_end_of_the_permanent_run(
 @pytest.mark.parametrize("tier", _TIERS)
 def test_cross_origin_hop_drops_credentials(servers: tuple[str, type[_Handler]], tier: str) -> None:
     base, first = servers
-    creds = {"Authorization": "Bearer s3cret", "cookie": "sid=1", "X-Keep": "yes"}
+    creds = {
+        "Authorization": "Bearer s3cret",
+        "cookie": "sid=1",
+        "Proxy-Authorization": "Basic cHg=",
+        "Host": urlsplit(base).netloc,
+        "X-Keep": "yes",
+    }
 
     fetch(f"{base}/same-origin", tier=tier, retry=_ONE, headers=creds)  # type: ignore[arg-type]
     fetch(f"{base}/cross-origin", tier=tier, retry=_ONE, headers=creds)  # type: ignore[arg-type]
@@ -195,9 +203,12 @@ def test_cross_origin_hop_drops_credentials(servers: tuple[str, type[_Handler]],
     kept = first.seen_headers
     assert kept["authorization"] == "Bearer s3cret"
     assert kept["cookie"] == "sid=1"
+    assert kept["proxy-authorization"] == "Basic cHg="
     dropped = _second(first).seen_headers
     assert "authorization" not in dropped
     assert "cookie" not in dropped
+    assert "proxy-authorization" not in dropped
+    assert dropped["host"] == urlsplit(first.other).netloc  # the new host, not the stale one
     assert dropped["x-keep"] == "yes"
 
 
@@ -212,6 +223,16 @@ def test_hop_to_an_internal_address_is_blocked_before_connecting(
     with pytest.raises(FetchError, match="SSRF"):
         fetch(f"{base}/to-other", tier=tier, retry=_ONE)  # type: ignore[arg-type]
     assert _second(first).hits == []
+
+
+@pytest.mark.parametrize("tier", _TIERS)
+def test_unparseable_location_raises_fetch_error(
+    servers: tuple[str, type[_Handler]], tier: str
+) -> None:
+    base, _ = servers
+
+    with pytest.raises(FetchError, match="redirect"):
+        fetch(f"{base}/bad-port", tier=tier, retry=_ONE)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("tier", _TIERS)

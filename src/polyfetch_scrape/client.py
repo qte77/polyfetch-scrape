@@ -57,7 +57,9 @@ _TIER_ORDER: tuple[Tier, ...] = ("httpx", "curl_cffi", "patchright")
 
 _FOLLOW_METHODS = frozenset({"GET", "HEAD"})
 _FOLLOW_STATUSES = frozenset({301, 302, 303, 307, 308})
-_CREDENTIAL_HEADERS = frozenset({"authorization", "cookie"})
+# Dropped on a hop that changes scheme, host or port: credentials, and a caller-set Host
+# that would name the old server.
+_ORIGIN_BOUND_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie", "host"})
 
 
 def _tier_index(tier: Tier) -> int:
@@ -248,7 +250,9 @@ def _follow(
     Every hop's target goes through the SSRF check (escalation-only: an internal seed may
     reach internal hops) before it is fetched, but it is not pinned, so a name that
     re-resolves between check and connect is not covered (use ``guarded_fetch`` for that).
-    ``Authorization`` and ``Cookie`` are dropped once a hop changes scheme, host or port.
+    The seed's internal verdict is a DNS lookup at the first redirect, inside that same gap.
+    ``Authorization``, ``Proxy-Authorization``, ``Cookie`` and a caller-set ``Host`` are
+    dropped once a hop changes scheme, host or port; other headers are still sent.
     ``permanent_redirect_to`` becomes the end of the unbroken 301/308 run from the first
     hop. A redirect to any other scheme is returned unfollowed.
     """
@@ -261,7 +265,8 @@ def _follow(
     hops = 0
     while resp.status in _FOLLOW_STATUSES and resp.redirect_to is not None:
         target = resp.redirect_to
-        if urlsplit(target).scheme not in ("http", "https"):
+        origin = _hop_origin(target)
+        if origin[0] not in ("http", "https"):
             break
         if hops == max_redirects:
             raise FetchError(
@@ -274,8 +279,8 @@ def _follow(
         in_permanent_run = in_permanent_run and resp.permanent_redirect_to is not None
         if in_permanent_run:
             permanent = target
-        if _origin(target) != _origin(resp.url):
-            headers = _without_credentials(headers)
+        if origin != _origin(resp.url):
+            headers = _without_origin_bound(headers)
         hops += 1
         resp = send(target, headers)
     return replace(resp, permanent_redirect_to=permanent) if hops else resp
@@ -291,15 +296,24 @@ def _check_hop(target: str, seed_is_internal: bool) -> None:
         raise FetchError(f"redirect blocked by the SSRF guard: {exc}") from exc
 
 
+def _hop_origin(target: str) -> tuple[str, str | None, int | None]:
+    """``_origin`` of a server-sent Location; an unparseable one (bad port, broken IPv6
+    brackets) ends the fetch as a FetchError, not a bare ValueError."""
+    try:
+        return _origin(target)
+    except ValueError as exc:
+        raise FetchError(f"unparseable redirect Location {target!r}: {exc}") from exc
+
+
 def _origin(url: str) -> tuple[str, str | None, int | None]:
     parts = urlsplit(url)
     return parts.scheme.lower(), parts.hostname, parts.port
 
 
-def _without_credentials(headers: Mapping[str, str] | None) -> dict[str, str] | None:
+def _without_origin_bound(headers: Mapping[str, str] | None) -> dict[str, str] | None:
     if headers is None:
         return None
-    return {k: v for k, v in headers.items() if k.lower() not in _CREDENTIAL_HEADERS}
+    return {k: v for k, v in headers.items() if k.lower() not in _ORIGIN_BOUND_HEADERS}
 
 
 def _dispatch(
