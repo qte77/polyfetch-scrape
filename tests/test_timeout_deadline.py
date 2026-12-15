@@ -9,10 +9,13 @@ import socket
 import threading
 import time
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
 from polyfetch_scrape._backends import FingerprintBlock
+from polyfetch_scrape.cli import app
 from polyfetch_scrape.client import fetch
 from polyfetch_scrape.errors import FetchError
 from polyfetch_scrape.retry import RetryPolicy
@@ -77,3 +80,22 @@ def test_zero_timeout_means_no_limit(base_url: str, tier: str) -> None:
     resp = fetch(f"{base_url}/drip", tier=tier, retry=_ONE, timeout=0)  # type: ignore[arg-type]
 
     assert resp.body == _BODY
+
+
+def test_negative_timeout_is_rejected_up_front() -> None:
+    # #412: httpx raised a raw ValueError here. The check runs before any tier, so no request.
+    with pytest.raises(FetchError, match="timeout must be 0 or more") as caught:
+        fetch("http://127.0.0.1:1/", tier="httpx", retry=_ONE, timeout=-1)
+
+    assert not isinstance(caught.value, FingerprintBlock)
+
+
+@pytest.mark.parametrize("command", ["fetch", "bulk"])
+def test_cli_rejects_a_negative_timeout(command: str, tmp_path: Path) -> None:
+    urls = tmp_path / "urls.txt"
+    urls.write_text("http://127.0.0.1:1/\n")
+    target = "http://127.0.0.1:1/" if command == "fetch" else str(urls)
+
+    result = CliRunner().invoke(app, [command, target, "--timeout", "-1"])
+
+    assert result.exit_code == 2  # a usage error, before any fetch
