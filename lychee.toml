@@ -20,10 +20,16 @@
 #   - www.scrapingcourse.com/(antibot|cloudflare)-challenge — anti-bot demo
 #     targets in examples/fallback-tier-targets.txt that 403 every fetch tier
 #     by design (that IS the example); same expected-403 noise as above.
+#
+#   - scriv.readthedocs.io — the changelog tool's docs, linked from
+#     CHANGELOG.md and CONTRIBUTING.md. On 2026-12-15 it answered the CI link
+#     check with 429 Too Many Requests on two runs in a row (release PR #418),
+#     which blocked a release on a link that works. Not under our control.
 exclude = [
     "https://github\\.com/qte77/polyfetch-scrape/(compare|releases/tag)/",
     "https://www\\.epo\\.org/",
     "https://exa\\.ai/",
     "https://www\\.lens\\.org/",
     "https://www\\.scrapingcourse\\.com/(antibot|cloudflare)-challenge",
+    "https://scriv\\.readthedocs\\.io/",
 ]
