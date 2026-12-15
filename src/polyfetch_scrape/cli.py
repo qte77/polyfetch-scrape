@@ -468,6 +468,20 @@ def fetch_cmd(
             "public GET URLs only (no query string, no --storage-state).",
         ),
     ] = False,
+    follow: Annotated[
+        bool,
+        typer.Option(
+            "--follow/--no-follow",
+            help="Follow redirects on a GET/HEAD (httpx/curl_cffi tiers; the browser always "
+            "follows). --no-follow returns the 3xx with its absolute redirect_to.",
+        ),
+    ] = True,
+    max_redirects: Annotated[
+        int,
+        typer.Option(
+            "--max-redirects", help="Most redirects to follow; one more is an error.", min=0
+        ),
+    ] = 10,
 ) -> None:
     """Fetch a single URL through the fallback chain."""
     if output is not None and show_body:
@@ -516,6 +530,8 @@ def fetch_cmd(
             content=body_content,
             render=render,
             stream_to=output,
+            follow_redirects=follow,
+            max_redirects=max_redirects,
         )
     except ValueError as exc:  # bad argument (e.g. unknown device preset) — not a fetch failure
         raise typer.BadParameter(str(exc)) from exc

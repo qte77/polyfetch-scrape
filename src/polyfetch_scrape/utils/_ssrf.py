@@ -54,9 +54,12 @@ Two limits are deliberate, not oversights:
   "nothing to pin" there would otherwise mean an unpinned fetch with no guard
   on where a followed redirect lands (see its own docstring).
 - **`check_redirect` is preventive on `httpx` and `curl_cffi`, post-hoc on the
-  browser tier.** Neither HTTP tier follows redirects (curl_cffi is passed
-  ``allow_redirects=False`` since #357), so the unfollowed ``Location`` is
-  checked *before* any connection is made. Patchright (``page.goto`` always
+  browser tier.** Neither HTTP client follows redirects by itself (curl_cffi is
+  passed ``allow_redirects=False`` since #357). ``fetch()`` follows them on these
+  tiers (#354), and it runs :func:`check_ssrf` on each hop's target *before*
+  connecting, raising ``FetchError`` on a block; that hop is checked but not
+  pinned. With ``follow_redirects=False`` the unfollowed ``Location`` comes back
+  and is checked here *before* any connection is made. Patchright (``page.goto`` always
   follows) has already connected to the redirect target by the time this check
   runs on the landed response — it still stops the response body from reaching
   the caller/detectors, but it does not prevent that one request. The three call
@@ -278,6 +281,7 @@ def guarded_fetch(
             timeout=timeout,
             pinned_ip=pin,
             pinned_host=pinned_host,
+            follow_redirects=False,  # this loop pins and checks each hop itself
         )
         check_redirect(current, resp, seed_is_internal=seed_is_internal)
         target = resp.redirect_to

@@ -383,13 +383,19 @@ def test_stream_to_any_other_empty_body_fails_without_a_file(
 def test_stream_to_unfollowed_redirect_is_returned_without_a_file(
     base_url: str, tmp_path: Path
 ) -> None:
-    # httpx never follows redirects (#260): the 3xx comes back as-is and nothing is saved.
+    # With follow off (#260, #354), the 3xx comes back as-is and nothing is saved.
     target = tmp_path / "pkg.zip"
 
-    resp = fetch(f"{base_url}/redirect", tier="httpx", stream_to=target, retry=_ONE)
+    resp = fetch(
+        f"{base_url}/redirect",
+        tier="httpx",
+        stream_to=target,
+        retry=_ONE,
+        follow_redirects=False,
+    )
 
     assert resp.status == 302
-    assert resp.redirect_to == "/ok"
+    assert resp.redirect_to == f"{base_url}/ok"
     assert resp.saved_to is None
     assert list(tmp_path.iterdir()) == []
 
@@ -804,7 +810,7 @@ def test_cli_output_unfollowed_redirect_exits_nonzero_without_a_file(
 ) -> None:
     target = tmp_path / "pkg.zip"
 
-    result = _cli_fetch(f"{base_url}/redirect", "--output", str(target))
+    result = _cli_fetch(f"{base_url}/redirect", "--output", str(target), "--no-follow")
 
     assert result.exit_code == 1
     assert "302" in result.stderr
@@ -840,15 +846,17 @@ def test_cli_output_not_saved_json_carries_the_error_type_and_reason(
 ) -> None:
     target = tmp_path / "pkg.zip"
 
-    result = _cli_fetch(f"{base_url}/redirect", "--output", str(target), "--json")
+    result = _cli_fetch(f"{base_url}/redirect", "--output", str(target), "--json", "--no-follow")
 
     assert result.exit_code == 1
     payload = json.loads(result.stdout)
     assert payload["status"] == 302
-    assert payload["redirect_to"] == "/ok"
+    assert payload["redirect_to"] == f"{base_url}/ok"
     assert payload["error_type"] == "NotSaved"
     assert payload["message"] in result.stderr
-    assert "unfollowed HTTP 302 redirect to /ok" in payload["message"]
+    assert payload["message"] == (
+        f"unfollowed HTTP 302 redirect to {base_url}/ok: nothing saved to {target}"
+    )
 
 
 def test_cli_output_not_modified_json_carries_the_error_type_and_reason(

@@ -1,8 +1,9 @@
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from polyfetch_scrape._backends import (
     FingerprintBlock,
@@ -54,6 +55,11 @@ _PIN_ON_PATCHRIGHT_MSG = (
 _TIER_ORDER: tuple[Tier, ...] = ("httpx", "curl_cffi", "patchright")
 
 
+_FOLLOW_METHODS = frozenset({"GET", "HEAD"})
+_FOLLOW_STATUSES = frozenset({301, 302, 303, 307, 308})
+_CREDENTIAL_HEADERS = frozenset({"authorization", "cookie"})
+
+
 def _tier_index(tier: Tier) -> int:
     return _TIER_ORDER.index(tier)
 
@@ -79,9 +85,13 @@ def fetch(
     pinned_ip: str | None = None,
     pinned_host: str | None = None,
     stream_to: Path | None = None,
+    follow_redirects: bool = True,
+    max_redirects: int = 10,
 ) -> Response:
     if json is not None and content is not None:
         raise FetchError("provide either json or content, not both")
+    if max_redirects < 0:
+        raise FetchError(f"max_redirects must be 0 or more, got {max_redirects}")
     if (pinned_ip is None) != (pinned_host is None):
         raise FetchError("pass both pinned_ip and pinned_host, or neither")
     if stream_to is not None:
@@ -101,6 +111,15 @@ def fetch(
     # retries/tier-escalation within one call already honor Retry-After / backoff).
     if throttle is not None:
         throttle.acquire(url)
+    # Follow only a body-less GET/HEAD: a body is never re-sent to another URL, and a pin
+    # covers one host only (guarded_fetch walks its own pinned hops).
+    follow = (
+        follow_redirects
+        and method.upper() in _FOLLOW_METHODS
+        and json is None
+        and content is None
+        and pinned_ip is None
+    )
     return _run_chain(
         active,
         method,
@@ -115,6 +134,7 @@ def fetch(
         pinned_ip,
         pinned_host,
         stream_to,
+        max_redirects if follow else None,
     )
 
 
@@ -176,44 +196,110 @@ def _run_chain(
     pinned_ip: str | None,
     pinned_host: str | None,
     stream_to: Path | None,
+    max_redirects: int | None,
 ) -> Response:
-    """Walk the active tier range: escalate on FingerprintBlock; the last tier's error surfaces."""
+    """Walk the active tier range: escalate on FingerprintBlock; the last tier's error surfaces.
+
+    ``max_redirects`` is ``None`` when redirects are not followed. A FingerprintBlock on any
+    hop escalates, and the next tier starts again from ``url``.
+    """
+
+    def send(tier: Tier, hop_url: str, hop_headers: Mapping[str, str] | None) -> Response:
+        return _dispatch(
+            tier,
+            method,
+            hop_url,
+            hop_headers,
+            timeout,
+            policy,
+            browser,
+            render,
+            json,
+            content,
+            pinned_ip,
+            pinned_host,
+            stream_to,
+        )
+
+    def run(tier: Tier) -> Response:
+        # Patchright follows redirects itself, inside the browser.
+        if max_redirects is None or tier == "patchright":
+            return send(tier, url, headers)
+        return _follow(lambda u, h: send(tier, u, h), url, headers, max_redirects)
+
     *escalating, final = active
     for i, current in enumerate(escalating):
         try:
-            return _dispatch(
-                current,
-                method,
-                url,
-                headers,
-                timeout,
-                policy,
-                browser,
-                render,
-                json,
-                content,
-                pinned_ip,
-                pinned_host,
-                stream_to,
-            )
+            return run(current)
         except FingerprintBlock:
             nxt = escalating[i + 1] if i + 1 < len(escalating) else final
             _log.info("tier escalation: %s blocked, trying %s: %s", current, nxt, url)
-    return _dispatch(
-        final,
-        method,
-        url,
-        headers,
-        timeout,
-        policy,
-        browser,
-        render,
-        json,
-        content,
-        pinned_ip,
-        pinned_host,
-        stream_to,
-    )
+    return run(final)
+
+
+def _follow(
+    send: Callable[[str, Mapping[str, str] | None], Response],
+    url: str,
+    headers: Mapping[str, str] | None,
+    max_redirects: int,
+) -> Response:
+    """Follow up to ``max_redirects`` http(s) redirects on one tier (#354).
+
+    Every hop's target goes through the SSRF check (escalation-only: an internal seed may
+    reach internal hops) before it is fetched, but it is not pinned, so a name that
+    re-resolves between check and connect is not covered (use ``guarded_fetch`` for that).
+    ``Authorization`` and ``Cookie`` are dropped once a hop changes scheme, host or port.
+    ``permanent_redirect_to`` becomes the end of the unbroken 301/308 run from the first
+    hop. A redirect to any other scheme is returned unfollowed.
+    """
+    from polyfetch_scrape.utils import _ssrf  # lazy: utils._ssrf imports this module
+
+    resp = send(url, headers)
+    seed_is_internal: bool | None = None
+    permanent: str | None = None
+    in_permanent_run = True
+    hops = 0
+    while resp.status in _FOLLOW_STATUSES and resp.redirect_to is not None:
+        target = resp.redirect_to
+        if urlsplit(target).scheme not in ("http", "https"):
+            break
+        if hops == max_redirects:
+            raise FetchError(
+                f"too many redirects ({max_redirects} hops): {url} "
+                "(follow_redirects=False / --no-follow returns the 3xx instead)"
+            )
+        if seed_is_internal is None:
+            seed_is_internal = _ssrf.is_seed_internal(url)
+        _check_hop(target, seed_is_internal)
+        in_permanent_run = in_permanent_run and resp.permanent_redirect_to is not None
+        if in_permanent_run:
+            permanent = target
+        if _origin(target) != _origin(resp.url):
+            headers = _without_credentials(headers)
+        hops += 1
+        resp = send(target, headers)
+    return replace(resp, permanent_redirect_to=permanent) if hops else resp
+
+
+def _check_hop(target: str, seed_is_internal: bool) -> None:
+    """Run the SSRF check on a redirect target; a block ends the fetch as a FetchError."""
+    from polyfetch_scrape.utils import _ssrf  # lazy: utils._ssrf imports this module
+
+    try:
+        _ssrf.check_ssrf(target, seed_is_internal=seed_is_internal)
+    except ValueError as exc:
+        raise FetchError(f"redirect blocked by the SSRF guard: {exc}") from exc
+
+
+def _origin(url: str) -> tuple[str, str | None, int | None]:
+    parts = urlsplit(url)
+    return parts.scheme.lower(), parts.hostname, parts.port
+
+
+def _without_credentials(headers: Mapping[str, str] | None) -> dict[str, str] | None:
+    if headers is None:
+        return None
+    return {k: v for k, v in headers.items() if k.lower() not in _CREDENTIAL_HEADERS}
 
 
 def _dispatch(
