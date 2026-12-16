@@ -207,10 +207,12 @@ def test_cli_bulk_max_bytes(
     args = ["bulk", str(urls), "--workers", str(workers), "--max-attempts", "1"]
 
     over = runner.invoke(app, [*args, "--max-bytes", "1000"])
-    within = runner.invoke(app, [*args, "--max-bytes", "0"])
+    within = runner.invoke(app, [*args, "--max-bytes", "5000"])
+    uncapped = runner.invoke(app, [*args, "--max-bytes", "0"])
 
     assert over.exit_code == 1, over.output
     payload = json.loads(over.output.strip().splitlines()[-1])
     assert payload["error_type"] == "FetchError"
     assert "max_bytes=1000" in payload["message"]
     assert within.exit_code == 0, within.output
+    assert uncapped.exit_code == 0, uncapped.output
