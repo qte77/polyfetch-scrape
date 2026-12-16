@@ -30,10 +30,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         type(self).hits.append(self.path)
-        # /bad claims gzip but sends plain text, which no decoder accepts.
-        extra = {"Content-Encoding": "gzip"} if self.path == "/bad" else {}
-        body = b"this is not gzip data at all" if self.path == "/bad" else _GOOD
-        self.send_response(200)
+        # /bad and /bad-<status> claim gzip but send plain text, which no decoder accepts.
+        # /good-<status> sends the same status with a body that decodes.
+        bad = self.path == "/bad" or self.path.startswith("/bad-")
+        status = int(self.path.rsplit("-", 1)[1]) if "-" in self.path else 200
+        extra = {"Content-Encoding": "gzip"} if bad else {}
+        if status == 302:
+            extra["Location"] = "/good-200"
+        body = b"this is not gzip data at all" if bad else _GOOD
+        self.send_response(status)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(body)))
         for key, value in extra.items():
@@ -76,6 +81,32 @@ def test_corrupt_encoding_ends_at_the_first_attempt(
         )
     assert not isinstance(excinfo.value, FingerprintBlock)
     assert handler.hits == ["/bad"]  # not retried, and no other tier tried
+
+
+def _outcome(url: str, tier: str) -> tuple[str, int | None]:
+    try:
+        resp = fetch(url, tier=tier, retry=RetryPolicy(max_attempts=2, backoff_initial=0))
+    except FetchError as exc:
+        return type(exc).__name__, exc.status
+    return "Response", resp.status
+
+
+@pytest.mark.parametrize("status", [403, 503, 404, 302])
+@pytest.mark.parametrize("tier", ["httpx", "curl_cffi"])
+def test_error_status_with_a_body_that_does_not_decode_keeps_its_status(
+    server: tuple[str, type[_Handler]], tier: str, status: int
+) -> None:
+    # #417: the status decides, as for a good body: 403 blocks, 503 is retried, 404 is
+    # gone, 302 is followed. Only a 2xx body that doesn't decode is a FetchError (#411).
+    base, handler = server
+    good = _outcome(f"{base}/good-{status}", tier)
+    good_hits = len(handler.hits)
+    handler.hits.clear()
+
+    bad = _outcome(f"{base}/bad-{status}", tier)
+
+    assert bad == good
+    assert len(handler.hits) == good_hits
 
 
 def test_bulk_reports_a_corrupt_page_and_goes_on(

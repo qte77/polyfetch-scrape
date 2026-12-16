@@ -13,7 +13,7 @@ import math
 import os
 import secrets
 import time
-from collections.abc import Generator, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
@@ -52,6 +52,22 @@ def read_excerpt(chunks: Iterable[bytes]) -> bytes:
         if len(buf) >= _EXCERPT_BYTES:
             break
     return bytes(buf[:_EXCERPT_BYTES])
+
+
+def end_at_decode_error(
+    chunks: Iterable[bytes], is_decode_error: Callable[[Exception], bool]
+) -> Iterator[bytes]:
+    """End a non-2xx body at a decode error instead of failing the fetch (#417).
+
+    Such a body is only read for diagnostics, or returned as a 3xx body, so the status
+    decides what happens next, as it would with a body that decodes. A 2xx body that
+    doesn't decode still fails (#411).
+    """
+    try:
+        yield from chunks
+    except Exception as exc:
+        if not is_decode_error(exc):
+            raise
 
 
 def check_body_size(size: int, max_bytes: int, url: str) -> None:
