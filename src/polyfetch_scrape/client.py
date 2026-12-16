@@ -1,4 +1,5 @@
 import logging
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -96,8 +97,10 @@ def fetch(
 ) -> Response:
     if json is not None and content is not None:
         raise FetchError("provide either json or content, not both")
-    if timeout < 0:  # httpx raised a raw ValueError (#412)
-        raise FetchError(f"timeout must be 0 or more, got {timeout}")
+    # A negative value raised a raw ValueError on httpx (#412); NaN and infinity broke
+    # the millisecond conversion (#424).
+    if not (math.isfinite(timeout) and timeout >= 0):
+        raise FetchError(f"timeout must be finite and 0 or more, got {timeout}")
     if max_redirects < 0:
         raise FetchError(f"max_redirects must be 0 or more, got {max_redirects}")
     if max_bytes < 0:

@@ -16,6 +16,7 @@ reflect only THIS process's network — a cross-origin failure a real user hits
 """
 
 import contextlib
+import math
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -149,6 +150,8 @@ class RenderSession:
         read_only: bool = False,
         block_internal: bool = False,
     ) -> None:
+        if not (math.isfinite(timeout) and timeout >= 0):  # as fetch() checks it (#424)
+            raise FetchError(f"timeout must be finite and 0 or more, got {timeout}")
         self._url = url
         self._wait_until = wait_until
         self._timeout_ms = int(timeout * 1000)

@@ -1010,6 +1010,7 @@ def takeover(
             "--timeout",
             help="Seconds for navigation and for --wait-for-function; the Enter prompt never "
             "times out.",
+            min=0,
         ),
     ] = 300.0,
 ) -> None:
