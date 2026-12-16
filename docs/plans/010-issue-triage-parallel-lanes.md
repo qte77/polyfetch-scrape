@@ -200,7 +200,7 @@ The **only** list of open work. Strike a row (`~~…~~ [x] #PR`) in the PR that 
 
 | # | Item | Lane / phase | Gate | ROI | Effort | Done when |
 |---|---|---|---|---|---|---|
-| 424 | Timeout validation gaps: `fetch()` takes a NaN or infinite `timeout`; `RenderSession` and `login --timeout` take a negative one. Un-deferred 2026-12-16 (owner: next lane after 0.15.0) | C | agent | 2 | S | NaN, inf and negative timeouts end as a `FetchError` (or a CLI usage error) on every entry point, with offline tests |
+| ~~424~~ | ~~Timeout validation gaps: `fetch()` takes a NaN or infinite `timeout`; `RenderSession` and `takeover --timeout` take a negative one (the issue says `login`; the command is `takeover`)~~ [x] #432 | C | agent | 2 | S | NaN, inf and negative timeouts end as a `FetchError` (or a CLI usage error) on every entry point, with offline tests |
 | 355 | Browser-tier SSRF gaps left by `block_internal` (#240): DNS rebinding, redirect hops, driver-continued requests, a user route handler that skips the guard. Proposal: a local pinning CONNECT proxy | C | owner (go/no-go; tier-3 review) | 3 | L | Either the proxy ships with tests for each listed gap, or the gaps are documented as accepted with the owner's reason |
 | 330 | Camoufox as an opt-in fallback for bot checks. Docker target + licence review shipped (#350). Deferred 2026-12-12 (owner) | deferred | data (a consumer needs it, or upstream states the font licence) | 2 | L | Revisit only on that signal; no fingerprint spoofing in polyfetch itself |
 | 335 | Tracker: bot checks and fallbacks (#329–#333, #313, #59). Deferred | tracker | — | — | — | Closes when its child issues are closed or deferred with a reason |
