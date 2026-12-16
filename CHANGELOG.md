@@ -13,6 +13,12 @@ Per-PR changes are staged as [scriv](https://scriv.readthedocs.io/) fragments in
 
 <!-- scriv-insert-here -->
 
+## [0.14.2] - 2026-12-16
+
+### Fixed
+
+- A non-2xx response whose body doesn't decode as its `Content-Encoding` says now keeps its status on httpx and curl_cffi: a 403 escalates, a 503 is retried, a 404 is a `GoneError` and a 3xx is followed, as with a body that decodes. The body ends where decoding failed, often empty. Since 0.14.1 such a response ended as a plain `FetchError` at the first attempt. A 2xx body that doesn't decode is still a `FetchError`. ([#417](https://github.com/qte77/polyfetch-scrape/issues/417))
+
 ## [0.14.1] - 2026-12-15
 
 ### Fixed
