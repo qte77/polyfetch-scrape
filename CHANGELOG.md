@@ -13,6 +13,16 @@ Per-PR changes are staged as [scriv](https://scriv.readthedocs.io/) fragments in
 
 <!-- scriv-insert-here -->
 
+## [0.15.0] - 2026-12-16
+
+### Added
+
+- `polyfetch bulk --max-bytes N` caps each fetch's body, as `fetch --max-bytes` does (#416).
+
+### Changed
+
+- The browser launch-failure message now says Chromium failed to start and names a memory or address-space limit as a possible cause, alongside a missing browser (#183).
+
 ## [0.14.2] - 2026-12-16
 
 ### Fixed
