@@ -2495,8 +2495,36 @@ def test_patchright_backend_launch_failure_raises_fetch_error_pointing_to_doctor
     assert excinfo.value.__cause__ is _MISSING_BROWSER
     assert "/x/chromium-1248/chrome-linux64/chrome" in message
     assert "polyfetch doctor --fix" in message
+    assert "failed to start" in message
+    assert "memory or address-space limit" in message  # #183: the other cause
     assert "\n" not in message  # the installer box is dropped
     page.goto.assert_not_called()
+
+
+def test_patchright_backend_launch_failure_without_missing_binary_names_both_causes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#183: a launch that exits early (not a missing binary) gets the same message,
+    so it reads sensibly and names the resource-limit cause."""
+    page, _ = _make_pw_chain(monkeypatch)
+    early_exit = pw_sync.Error("Target page, context or browser has been closed")
+    page._test_chromium.launch.side_effect = early_exit
+
+    with pytest.raises(FetchError) as excinfo:
+        patchright_backend.attempt(
+            method="GET",
+            url="https://example.com",
+            headers=None,
+            timeout=5.0,
+            policy=RetryPolicy(max_attempts=1),
+        )
+
+    message = str(excinfo.value)
+    assert "Target page, context or browser has been closed" in message
+    assert "failed to start" in message
+    assert "memory or address-space limit" in message
+    assert "polyfetch doctor --fix" in message
+    assert "\n" not in message
 
 
 def test_patchright_backend_headed_launch_without_display_raises_display_fetch_error(
