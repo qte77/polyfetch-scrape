@@ -2,7 +2,28 @@
 
 ## Handoff: read this first
 
-**Status (2026-12-16):** planned, not started. Both lanes are small (S) and owner-approved
+**Status (2026-12-16, later):** both lanes shipped. Lane B: [x] #427 (#183 stays open as the
+tracker, with a comment linking #427). Lane A: [x] #428 (closes #416). Both ran as parallel
+subagents in their own worktrees and were reviewed once each at tier 2. **Next, in order:**
+
+1. Ask four models (Fable, Opus, Sonnet, Haiku), one each, for advice on what to do next
+   (enhancements, deletions, next issues), then merge their input into one recommendation for
+   the owner, decided through the question dialog.
+2. Release: the owner confirmed **minor 0.15.0** on 2026-12-16. Run the release pipeline as
+   [CONTRIBUTING → Releases and versioning](../../CONTRIBUTING.md#releases-and-versioning)
+   describes.
+
+**Lessons from this run (apply to the next parallel plan):**
+
+- A local output-filtering hook can cut `make validate` output, even when redirected to a file,
+  so a lane may never see the pytest summary line. The main session re-runs the gate unfiltered
+  and checks the `passed` and `validate: all passed` lines before pushing.
+- A lane subagent that goes idle while waiting on its own background check may not resume. Read
+  its worktree state (`git log`, `git status`) and take the lane over rather than wait.
+- Never send a file write and the step that uses it (a post, a commit, a test run) in one
+  parallel batch: a rejected write lets the step run on the old content.
+
+**Original status (2026-12-16):** planned, not started. Both lanes are small (S) and owner-approved
 (owner pick, 2026-12-16: "#416 bulk --max-bytes" and "#183 hint wording"). The issue
 backlog and its ranking live in plan 010 (`docs/plans/010-issue-triage-parallel-lanes.md`,
 rows 416 and 183). This file is the HOW. The code map below was taken on `main` at
