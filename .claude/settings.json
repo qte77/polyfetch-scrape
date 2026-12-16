@@ -72,6 +72,9 @@
       "Bash(git log*--output*)",
       "Bash(git diff*--output*)",
       "Bash(git rev-list*--output*)",
+      "Edit(CLAUDE.md)",
+      "Edit(CODEX.md)",
+      "Edit(GEMINI.md)",
       "Edit(.env)",
       "Read(.env)"
     ],
@@ -85,7 +88,6 @@
       "Bash(rm:*)",
       "Edit(.claude/**)",
       "Edit(AGENTS.md)",
-      "Edit(CLAUDE.md)",
       "Edit(CONTRIBUTING.md)",
       "Edit(Makefile)",
       "Edit(pyproject.toml)",
