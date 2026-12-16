@@ -1,7 +1,6 @@
 import ipaddress
-import math
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -26,6 +25,7 @@ from polyfetch_scrape._backends import (
 )
 from polyfetch_scrape._backends._stream import (
     deadline_for,
+    end_at_decode_error,
     read_capped,
     read_excerpt,
     save_streamed_body,
@@ -165,20 +165,17 @@ def _attempt_once(
             **request_kwargs,
         )
     except Exception as exc:  # curl_cffi raises a wide error hierarchy
-        return _Attempt(None, None, exc)
+        http_resp = _undecodable_error_response(exc)
+        if http_resp is None:
+            return _Attempt(None, None, exc)
+        chunks: Iterator[bytes] = iter(())  # its body is gone; the status decides
+    else:
+        # Every body read, an error body's too, is held to the deadline (#302 review).
+        chunks = within_deadline(http_resp.iter_content(), deadline, timeout)
 
     try:
         return _settle(
-            http_resp,
-            method,
-            url,
-            headers,
-            policy,
-            pinned_ip,
-            stream_to,
-            deadline,
-            timeout,
-            max_bytes,
+            http_resp, method, url, headers, policy, pinned_ip, stream_to, chunks, max_bytes
         )
     except FetchError:
         raise
@@ -195,10 +192,9 @@ def _settle(
     headers: Mapping[str, str] | None,
     policy: RetryPolicy,
     pinned_ip: str | None,
-    stream_to: Path | None = None,
-    deadline: float = math.inf,
-    timeout: float = 0.0,
-    max_bytes: int = 0,
+    stream_to: Path | None,
+    chunks: Iterator[bytes],
+    max_bytes: int,
 ) -> _Attempt:
     """Classify a received response. Only a 2xx body is ever read in full: into
     ``stream_to``, or into memory up to ``max_bytes``; error bodies are read up to the
@@ -207,23 +203,19 @@ def _settle(
         _verify_connected_to_pin(http_resp, pinned_ip, url)
 
     status = int(http_resp.status_code)
+    if not 200 <= status < 300:
+        chunks = end_at_decode_error(chunks, _is_decode_error)  # #417
     if should_retry(status, policy) or status in _FINGERPRINT_STATUSES:
         retry_after = parse_retry_after(http_resp.headers.get("retry-after"))
         resp_headers, body_excerpt = bounded_diagnostics(
-            dict(http_resp.headers), _diagnostic_body(http_resp, deadline, timeout)
+            dict(http_resp.headers), read_excerpt(chunks)
         )
         return _Attempt(None, status, None, retry_after, resp_headers, body_excerpt)
 
     raise_for_terminal_status(status, url)
     if not is_success_status(status):
-        raise unsuccessful_status_error(
-            status,
-            url,
-            dict(http_resp.headers),
-            _diagnostic_body(http_resp, deadline, timeout),
-        )
+        raise unsuccessful_status_error(status, url, dict(http_resp.headers), read_excerpt(chunks))
     user_agent = _header_value(headers, "user-agent")
-    chunks = within_deadline(http_resp.iter_content(), deadline, timeout)
     if stream_to is not None:
         return _settle_streamed(http_resp, method, url, user_agent, chunks, stream_to)
     resp = _to_response(http_resp, url, user_agent, read_capped(chunks, max_bytes, url))
@@ -257,9 +249,20 @@ def _settle_streamed(
     )
 
 
-def _diagnostic_body(http_resp: Any, deadline: float, timeout: float) -> bytes:
-    # An error/retry body is held to the same deadline as a 2xx one (#302 review).
-    return read_excerpt(within_deadline(http_resp.iter_content(), deadline, timeout))
+def _is_decode_error(exc: Exception) -> bool:
+    return getattr(exc, "code", None) == CurlECode.BAD_CONTENT_ENCODING
+
+
+def _undecodable_error_response(exc: Exception) -> Any | None:
+    """The non-2xx response whose body libcurl couldn't decode, or None (#417).
+
+    curl_cffi raises error 61 from ``request()`` itself, before the first body chunk, but
+    the error carries the response with its status and headers. A 2xx stays an error (#411).
+    """
+    resp = getattr(exc, "response", None)
+    if not _is_decode_error(exc) or resp is None or 200 <= int(resp.status_code) < 300:
+        return None
+    return resp
 
 
 def _session_kwargs(url: str, pinned_ip: str | None, pinned_host: str | None) -> dict[str, Any]:

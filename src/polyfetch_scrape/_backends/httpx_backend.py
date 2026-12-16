@@ -24,6 +24,7 @@ from polyfetch_scrape._backends import (
 )
 from polyfetch_scrape._backends._stream import (
     deadline_for,
+    end_at_decode_error,
     read_capped,
     read_excerpt,
     save_streamed_body,
@@ -234,6 +235,10 @@ def _attempt_once(
         http_resp.close()
 
 
+def _is_decode_error(exc: Exception) -> bool:
+    return isinstance(exc, httpx.DecodingError)
+
+
 def _settle(
     http_resp: httpx.Response,
     method: str,
@@ -249,6 +254,8 @@ def _settle(
     ``stream_to``, or into memory up to ``max_bytes``; error bodies are read up to the
     diagnostics cap."""
     status = http_resp.status_code
+    if not 200 <= status < 300:
+        chunks = end_at_decode_error(chunks, _is_decode_error)  # #417
     if should_retry(status, policy) or status in _FINGERPRINT_STATUSES:
         retry_after = parse_retry_after(http_resp.headers.get("retry-after"))
         resp_headers, body_excerpt = bounded_diagnostics(
