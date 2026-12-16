@@ -7,6 +7,7 @@ No real DNS or egress.
 
 import gzip
 import http.server
+import json
 import socket
 import threading
 from collections.abc import Iterator
@@ -192,4 +193,24 @@ def test_cli_max_bytes(server: tuple[str, type[_Handler]]) -> None:
 
     assert over.exit_code != 0
     assert "max_bytes=1000" in over.output
+    assert within.exit_code == 0, within.output
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_cli_bulk_max_bytes(
+    server: tuple[str, type[_Handler]], tmp_path: Path, workers: int
+) -> None:
+    base, _ = server
+    urls = tmp_path / "urls.txt"
+    urls.write_text(f"{base}/size/2000\n")
+    runner = CliRunner()
+    args = ["bulk", str(urls), "--workers", str(workers), "--max-attempts", "1"]
+
+    over = runner.invoke(app, [*args, "--max-bytes", "1000"])
+    within = runner.invoke(app, [*args, "--max-bytes", "0"])
+
+    assert over.exit_code == 1, over.output
+    payload = json.loads(over.output.strip().splitlines()[-1])
+    assert payload["error_type"] == "FetchError"
+    assert "max_bytes=1000" in payload["message"]
     assert within.exit_code == 0, within.output
