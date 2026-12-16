@@ -4,14 +4,13 @@
 
 **Status (2026-12-16, later):** both lanes shipped. Lane B: [x] #427 (#183 stays open as the
 tracker, with a comment linking #427). Lane A: [x] #428 (closes #416). Both ran as parallel
-subagents in their own worktrees and were reviewed once each at tier 2. **Next, in order:**
+subagents in their own worktrees and were reviewed once each at tier 2. Plan 012 is **done**:
 
-1. Ask four models (Fable, Opus, Sonnet, Haiku), one each, for advice on what to do next
-   (enhancements, deletions, next issues), then merge their input into one recommendation for
-   the owner, decided through the question dialog.
-2. Release: the owner confirmed **minor 0.15.0** on 2026-12-16. Run the release pipeline as
-   [CONTRIBUTING → Releases and versioning](../../CONTRIBUTING.md#releases-and-versioning)
-   describes.
+1. [x] Four-model advice (Fable, Opus, Sonnet, Haiku), merged into owner questions; the
+   owner's picks shipped as the pre-release clean-up #430.
+2. [x] Released **v0.15.0** (#431, 2026-12-16).
+
+Open work continues in plan 010's Remaining work table.
 
 **Lessons from this run (apply to the next parallel plan):**
 
