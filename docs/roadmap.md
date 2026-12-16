@@ -71,7 +71,7 @@ finding those endpoints (`render_session(capture_network=True)` and `s.network_l
 (`headers`, plus a `json` or `content` body). Core doesn't generate or ship per-site adapters
 ([#320](https://github.com/qte77/polyfetch-scrape/issues/320)).
 
-Core themes still ahead:
+Core themes (all shipped; open work is tracked in the issues):
 
 - **Status-code completeness** — [x] shipped: permanent redirects (301/308) surfaced as `Response.permanent_redirect_to` ([#31](https://github.com/qte77/polyfetch-scrape/issues/31)) and in `fetch` / `bulk --json` ([#188](https://github.com/qte77/polyfetch-scrape/issues/188))
 - **Request bodies** — [x] shipped: POST/PUT via `json` / `content` in `fetch()` (httpx/curl tiers) — [#46](https://github.com/qte77/polyfetch-scrape/issues/46)
