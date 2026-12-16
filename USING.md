@@ -128,7 +128,7 @@ with render_session(url) as s:
 > (Python API only) never records bodies or header values at all, so there is nothing to
 > redact there.
 
-`bulk` flags: `--workers N` (concurrency), `--delay S` (per-host polite spacing — min seconds between same-host requests, shared across workers), `--timeout S` (as for `fetch`), `--max-attempts N`, `--json`/`--text` (default `--json`, JSON-lines).
+`bulk` flags: `--workers N` (concurrency), `--delay S` (per-host polite spacing — min seconds between same-host requests, shared across workers), `--timeout S` (as for `fetch`), `--max-attempts N`, `--max-bytes N` (as for `fetch`, per URL), `--json`/`--text` (default `--json`, JSON-lines).
 
 (The optional `contrib` scanner `polyfetch easter-hunt scan` is unsupported and out of this contract — see [`CONTRIBUTING.md`](CONTRIBUTING.md).)
 

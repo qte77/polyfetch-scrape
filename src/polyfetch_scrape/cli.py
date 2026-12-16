@@ -695,11 +695,15 @@ app.registered_commands[-1].name = "fetch"
 
 
 def _run_one(
-    url: str, *, timeout: float, max_attempts: int, throttle: Throttle | None
+    url: str, *, timeout: float, max_attempts: int, throttle: Throttle | None, max_bytes: int
 ) -> dict[str, Any]:
     try:
         resp = fetch(
-            url, timeout=timeout, retry=RetryPolicy(max_attempts=max_attempts), throttle=throttle
+            url,
+            timeout=timeout,
+            retry=RetryPolicy(max_attempts=max_attempts),
+            throttle=throttle,
+            max_bytes=max_bytes,
         )
     except FetchError as exc:
         return _error_payload(url, exc)
@@ -713,13 +717,19 @@ def _run_pool(
     timeout: float,
     max_attempts: int,
     throttle: Throttle | None,
+    max_bytes: int,
     emit: Callable[[dict[str, Any]], None],
 ) -> None:
     """Fetch ``urls`` concurrently, emitting each result in submit order as it completes."""
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [
             pool.submit(
-                _run_one, url, timeout=timeout, max_attempts=max_attempts, throttle=throttle
+                _run_one,
+                url,
+                timeout=timeout,
+                max_attempts=max_attempts,
+                throttle=throttle,
+                max_bytes=max_bytes,
             )
             for url in urls
         ]
@@ -740,6 +750,15 @@ def bulk(
             help="Per-host polite spacing in seconds (min interval between same-host requests).",
         ),
     ] = 0.0,
+    max_bytes: Annotated[
+        int,
+        typer.Option(
+            "--max-bytes",
+            help="Largest decoded body held in memory per fetch; past it the fetch fails. "
+            "0 = no cap.",
+            min=0,
+        ),
+    ] = DEFAULT_MAX_BYTES,
     json_output: Annotated[
         bool, typer.Option("--json/--text", help="JSON-lines (default) or human text")
     ] = True,
@@ -760,7 +779,15 @@ def bulk(
 
     if workers <= 1:
         for url in urls:
-            _emit(_run_one(url, timeout=timeout, max_attempts=max_attempts, throttle=throttle))
+            _emit(
+                _run_one(
+                    url,
+                    timeout=timeout,
+                    max_attempts=max_attempts,
+                    throttle=throttle,
+                    max_bytes=max_bytes,
+                )
+            )
     else:
         _run_pool(
             urls,
@@ -768,6 +795,7 @@ def bulk(
             timeout=timeout,
             max_attempts=max_attempts,
             throttle=throttle,
+            max_bytes=max_bytes,
             emit=_emit,
         )
 
