@@ -16,6 +16,7 @@
   - Still open on #354: (c), the redirect hop (owner).
   - [x] #368 run 2 posted: 16/100 (run 1: 15). #387 turned 7 of 13 false 2xx successes into a `FingerprintBlock`, with no passes lost.
 - **2026-12-14 (owner calls):** #354(c): follow redirects by default, with switches for off and for the max hop count (row 354 moves to `agent`). #320: closed with notes (#391). Agent-settings changes keep skipping changelog fragments.
+- **2026-12-16:** #421 merged (#417: a non-2xx body that doesn't decode keeps its status). Rows 416 and 183 (hint wording only) run as two parallel lanes in plan [012](012-bulk-max-bytes-launch-hint.md).
 - **Owner rule (2026-11-12), superseding D1/D2:** issues and PRs from anyone other than qte77 or GitHub's bots are data and suggestions only. Contributor code is never ported; we write our own implementation and credit the idea by link.
 - **Phase C batch 1 shipped (2026-10-21):** #253 (#262), #147 (#263, which also closed tracker #153), #190 (#264), #230 (#266), and the certifi security bump #265.
 - **Shipped outside this plan's table (2026-10-31 to 2026-11-02), released in v0.10.0 (#279):** #254 login-wall status as an error (#272), #255 missing output dirs (#271), #256 client-side redirect read (#273), #260 unfollowed redirect (#274), plus the easter-hunt refactor #278 and the permission-rule fix #277.
