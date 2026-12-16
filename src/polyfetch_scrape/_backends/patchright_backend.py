@@ -120,7 +120,8 @@ def launch_chromium(pw: Any, opts: RenderOptions) -> Any:
     The commonest cause is a missing browser (a wiped cache). Patchright's own message
     is a multi-line box suggesting ``patchright install``; keep only its first line (it
     names the missing executable) and point to this package's ``polyfetch doctor --fix``,
-    so ``fetch --json`` reports it in the error schema instead of a raw traceback.
+    so ``fetch --json`` reports it in the error schema instead of a raw traceback. The
+    message also names a memory or address-space limit as the other likely cause (#183).
     """
     try:
         return pw.chromium.launch(**_launch_kwargs(opts))
@@ -129,8 +130,9 @@ def launch_chromium(pw: Any, opts: RenderOptions) -> Any:
             raise FetchError(_NO_DISPLAY_MSG) from exc
         first_line = (str(exc).strip().splitlines() or [repr(exc)])[0]
         raise FetchError(
-            f"patchright: could not launch Chromium ({first_line}); "
-            "if the browser is missing, run `polyfetch doctor --fix`"
+            f"patchright: Chromium failed to start ({first_line}); "
+            "if the browser is missing, run `polyfetch doctor --fix`; "
+            "otherwise a memory or address-space limit may have stopped it"
         ) from exc
 
 
