@@ -22,7 +22,7 @@ updates:
     schedule:
       interval: "weekly"
     # A new Python minor in the base image needs wheels for every dep (greenlet had
-    # none for 3.15, #436) and CI coverage; move it by hand. Digest bumps still come.
+    # none for 3.15, #436) and CI coverage; move it by hand.
     ignore:
       - dependency-name: "python"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
