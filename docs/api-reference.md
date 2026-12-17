@@ -219,22 +219,15 @@ RenderOptions(
 #     subresources and iframes continue; service workers are blocked so their requests
 #     do not bypass the route. NOT covered: a redirect the browser follows after an allowed request,
 #     and WebSocket traffic. A guard, not a sandbox: page scripts still run.
-# block_internal=True — abort every http(s) request of the context whose host is internal
-#     (#240 part b): loopback, link-local, cloud metadata (169.254.169.254, 100.100.100.200),
-#     private/non-global ranges, IPv4-mapped and NAT64 (64:ff9b::/96) IPv6. Each request URL goes through the shared
-#     SSRF guard (`_ssrf.resolve_pinned`); an internal answer among several, an unresolvable
-#     or hostless URL, or a guard error aborts too (fail closed). Public hosts and
-#     data:/blob:/about: pass. Service workers are blocked. Composes with read_only. A no-op
-#     on the httpx/curl_cffi tiers. Verdict cached per host + effective port for the context.
-#     NOT covered: DNS rebinding (the guard resolves, then Chromium resolves again), redirect
-#     hops after the first URL (a public host answering 30x to an internal address gets past),
-#     WebSocket and WebRTC traffic, shared workers (never intercepted: the driver detaches
-#     non-page, non-service-worker targets; patchright 1.64.4 coreBundle.js ~42070-42105),
-#     some paused requests the driver continues without any route (no frame/networkId,
-#     coreBundle.js ~39297, ~39372; trigger e.g. keepalive/beacon from a removed iframe is
-#     inferred), `<link rel=preconnect>` to an internal host (may open a TCP connection with
-#     no routed request; inferred); a request the guard misses is still sent.
-#     A pinning CONNECT proxy is the only full fix. A guard, not a sandbox.
+# block_internal=True — keep the page from making the browser reach an internal address
+#     (#240 part b, #355): loopback, link-local, cloud metadata (169.254.169.254,
+#     100.100.100.200), private/non-global ranges, IPv4-mapped and NAT64 (64:ff9b::/96) IPv6.
+#     The context's connections go through a local SOCKS5 proxy that resolves each host once,
+#     checks it with the shared SSRF guard (`_ssrf.resolve_pinned`) and connects to that exact
+#     address, so DNS rebinding and redirect hops are covered; a route guard also aborts
+#     internal http(s) URLs early. Both fail closed. Service workers are blocked. Composes
+#     with read_only. A no-op on the httpx/curl_cffi tiers. Not covered: WebRTC (UDP). A
+#     proxy flag in browser_args raises ValueError. Details: RenderOptions.block_internal.
 
 RenderAction(verb, selector=None, text=None, value=None, ms=None)
 # verb: "click"(selector) | "click_text"(text) | "fill"(selector,value)
