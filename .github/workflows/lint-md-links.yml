@@ -21,5 +21,5 @@ permissions:
 
 jobs:
   lint:
-    uses: qte77/.github/.github/workflows/lint-md-links.yml@211883188e9cac2d13239d3ae240ce7c6d87bd5e  # 2026-04-27
+    uses: qte77/.github/.github/workflows/lint-md-links.yml@f3b53acaa9b124a07a3e08ae882e3f010120df07  # 2026-04-27
 ...
