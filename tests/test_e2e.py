@@ -767,6 +767,92 @@ def test_block_internal_guard_block_fails_fast_on_real_chromium() -> None:
     assert type(excinfo.value) is FetchError
 
 
+@contextlib.contextmanager
+def _serve(host: str, location: str | None) -> Iterator[tuple[int, list[str]]]:
+    """A local server on ``host``: 302 to ``location``, or 200 when ``None``; yields its
+    port and the paths it was asked for."""
+    hits: list[str] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            hits.append(self.path)
+            self.send_response(302 if location else 200)
+            if location:
+                self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    with http.server.ThreadingHTTPServer((host, 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server.server_address[1], hits
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@pytest.fixture
+def loopback_is_public(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Treat 127.0.0.1 as a public host for the shared SSRF verdict; every other host gets
+    the real verdict. Returns the hosts the verdict was asked about (#355)."""
+    from polyfetch_scrape.utils import _ssrf
+
+    real = _ssrf.resolve_pinned
+    asked: list[str] = []
+
+    def verdict(url: str, *, seed_is_internal: bool) -> str | None:
+        host = urlparse(url).hostname or ""
+        asked.append(host)
+        if host == "127.0.0.1":
+            return host
+        return real(url, seed_is_internal=seed_is_internal)
+
+    monkeypatch.setattr(_ssrf, "resolve_pinned", verdict)
+    return asked
+
+
+def _fetch_block_internal(url: str) -> FetchError:
+    with pytest.raises(FetchError) as excinfo:
+        fetch(
+            url,
+            tier="patchright",
+            timeout=10,
+            retry=RetryPolicy(max_attempts=1),
+            render=RenderOptions(block_internal=True),
+        )
+    return excinfo.value
+
+
+def test_block_internal_proxy_refuses_a_redirect_hop_to_an_internal_server(
+    loopback_is_public: list[str],
+) -> None:
+    """#355: the route guard never sees a redirect hop; the pinning proxy does, and refuses
+    to connect. 127.0.0.2 is internal to the real verdict and has a live server on it."""
+    with (
+        _serve("127.0.0.2", None) as (internal_port, internal_hits),
+        _serve("127.0.0.1", f"http://127.0.0.2:{internal_port}/") as (port, _),
+    ):
+        error = _fetch_block_internal(f"http://127.0.0.1:{port}/")
+    assert internal_hits == []
+    assert set(loopback_is_public) == {"127.0.0.1", "127.0.0.2"}
+    assert "client blocked" not in str(error)  # stopped by the proxy, not the route guard
+
+
+def test_block_internal_proxy_refuses_a_redirect_to_link_local_metadata(
+    loopback_is_public: list[str],
+) -> None:
+    """#355: Chromium bypasses proxies for link-local by default; Patchright's
+    ``<-loopback>`` removes that, so the metadata address reaches the proxy's verdict."""
+    with _serve("127.0.0.1", "http://169.254.169.254/latest/meta-data/") as (port, _):
+        error = _fetch_block_internal(f"http://127.0.0.1:{port}/")
+    assert set(loopback_is_public) == {"127.0.0.1", "169.254.169.254"}
+    assert "client blocked" not in str(error)
+
+
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="DISPLAY is a Linux/X11 concept")
 def test_headed_render_session_without_display_raises_display_error(
     monkeypatch: pytest.MonkeyPatch,
