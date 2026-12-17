@@ -13,6 +13,12 @@ Per-PR changes are staged as [scriv](https://scriv.readthedocs.io/) fragments in
 
 <!-- scriv-insert-here -->
 
+## [0.15.1] - 2026-12-17
+
+### Fixed
+
+- `fetch()` and `render_session()` reject a NaN or infinite `timeout` up front with a `FetchError`, as they now do a negative one; before, `fetch()` raised a raw `ValueError` or `OverflowError` and `render_session()` passed a negative value to the browser. `takeover --timeout` takes only 0 or more, like `fetch` and `bulk` (#424).
+
 ## [0.15.0] - 2026-12-16
 
 ### Added
