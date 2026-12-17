@@ -15,16 +15,14 @@ calls the bare ``fetch()`` with no ``max_tier``, so the full ``httpx`` → ``cur
 ``patchright`` chain stays active (capping at ``curl_cffi`` would remove ``hunt()``'s
 ability to detect JS-rendered content on a fingerprint-blocked seed; owner decision
 2026-11-14). For an external seed the fetch passes ``RenderOptions(block_internal=True)``
-(#240 part b): on the ``patchright`` tier every http(s) request, subresources and iframes
-included, is aborted when its host is internal, unresolvable or hostless. An internal seed
-gets no guard.
+(#240 part b, #355): on the ``patchright`` tier every connection, subresources, iframes and
+redirect hops included, is pinned to a verified external address or refused. An internal
+seed gets no guard.
 
 Still open: the ``httpx`` and ``curl_cffi`` tiers stay unpinned (DNS rebinding, and a
-redirect is checked only post-hoc via ``check_redirect``); on the browser tier rebinding
-stays open too (the guard resolves, then Chromium resolves again), redirect hops after the
-first URL are not re-checked, WebSocket and WebRTC are not covered, and a request the guard
-misses is still sent. A pinning CONNECT proxy is the only full fix. See ``utils/_ssrf.py``
-for the guard this module also uses directly.
+redirect is checked only post-hoc via ``check_redirect``); on the browser tier, WebRTC (see
+``RenderOptions.block_internal``). See ``utils/_ssrf.py`` for the guard this module also
+uses directly.
 """
 
 from collections.abc import Iterable

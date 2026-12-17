@@ -1,4 +1,5 @@
 import re
+import socket
 import sys
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,7 @@ from patchright import sync_api as pw_sync
 
 from polyfetch_scrape.errors import FetchError
 from polyfetch_scrape.render_session import RenderSession, render_session
+from tests.conftest import REAL_GETADDRINFO
 
 # The exported render_session name (the RenderSession alias) shadows the submodule
 # attribute, so grab the real module object from sys.modules to patch its sync_playwright.
@@ -648,12 +650,30 @@ def test_block_internal_session_routes_before_the_page_opens(
 
 
 def test_session_not_block_internal_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    _page, context, _browser, _pw = _make_session_chain(monkeypatch)
+    _page, context, browser, _pw = _make_session_chain(monkeypatch)
 
     with render_session("https://example.com/posts/a"):
         pass
 
     context.route.assert_not_called()
+    assert "proxy" not in browser.new_context.call_args.kwargs
+
+
+def test_block_internal_session_goes_through_the_pinning_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#355: the session's context uses a loopback SOCKS5 proxy that stops with the session."""
+    _page, _context, browser, _pw = _make_session_chain(monkeypatch)
+    monkeypatch.setattr(socket, "getaddrinfo", REAL_GETADDRINFO)  # dial the 127.0.0.1 literal
+
+    with render_session("https://example.com/posts/a", block_internal=True):
+        server = browser.new_context.call_args.kwargs["proxy"]["server"]
+        assert server.startswith("socks5://127.0.0.1:")
+        port = int(server.rsplit(":", 1)[1])
+        socket.create_connection(("127.0.0.1", port), timeout=2).close()  # listening
+
+    with pytest.raises(ConnectionRefusedError):
+        socket.create_connection(("127.0.0.1", port), timeout=2).close()
 
 
 def test_fingerprint_report_one_evaluate_in_isolated_world(

@@ -37,6 +37,7 @@ from polyfetch_scrape._backends.patchright_backend import (
     finalize_network_capture,
     launch_chromium,
     navigation_failure,
+    proxy_for,
     validate_storage_state,
 )
 from polyfetch_scrape._platform import ensure_browser_tier_supported
@@ -110,9 +111,9 @@ class RenderSession:
     (scheme, host, port and path prefix), and service workers are blocked. ``submit()`` of
     a POST form then does nothing on the server. Scope and gaps: ``RenderOptions.read_only``.
 
-    ``block_internal=True`` aborts every http(s) request to an internal address (loopback,
-    link-local, private, metadata IPs) and service workers are blocked (#240 b); it composes
-    with ``read_only``. Scope and gaps (rebinding, redirect hops, WebSocket/WebRTC):
+    ``block_internal=True`` keeps the page off internal addresses (loopback, link-local,
+    private, metadata IPs) through a route guard and a pinning proxy that lives as long as
+    the session (#240 b, #355); it composes with ``read_only``. Scope and the WebRTC gap:
     ``RenderOptions.block_internal``.
 
     Use as a context manager::
@@ -177,6 +178,7 @@ class RenderSession:
             block_internal=block_internal,
         )
         self._pw: Any = None
+        self._proxy = contextlib.ExitStack()  # the block_internal pinning proxy, if any
         self._browser: Any = None
         self._context: Any = None
         self._video: Any = None
@@ -204,8 +206,11 @@ class RenderSession:
         return self
 
     def _open(self) -> None:
+        proxy_server = self._proxy.enter_context(proxy_for(self._opts))
         self._browser = launch_chromium(self._pw, self._opts)
-        self._context = self._browser.new_context(**context_kwargs(self._pw, self._opts))
+        self._context = self._browser.new_context(
+            **context_kwargs(self._pw, self._opts, proxy_server)
+        )
         attach_read_only_guard(self._context, self._url, self._opts)
         attach_internal_guard(self._context, self._opts)
         apply_cookies(self._context, self._opts)
@@ -334,6 +339,7 @@ class RenderSession:
             if obj is not None:
                 with contextlib.suppress(Exception):
                     getattr(obj, method)()
+        self._proxy.close()
 
 
 # The public entry point: ``render_session(url, ...)`` is the class itself, so the keyword

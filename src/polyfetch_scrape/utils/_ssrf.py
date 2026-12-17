@@ -66,24 +66,19 @@ Two limits are deliberate, not oversights:
   sites capped at ``max_tier="curl_cffi"`` (``utils.sitemap``,
   ``utils.discovery``) go through :func:`guarded_fetch`, which also re-checks
   and pins the address *before every hop*, closing the DNS-rebinding gap
-  between check and connect. Patchright has no equivalent per-hop
-  pin (closest primitive, ``--host-resolver-rules``, is launch-time-static) so
-  it stays post-hoc — see ``contrib/easter_hunt/orchestrator.py``'s docstring.
-  The opt-in ``RenderOptions(block_internal=True)`` route guard (#240 part b) adds
-  a *preventive but unpinned* check on the browser tier: it calls
-  :func:`resolve_pinned` for each request URL and aborts internal, unresolvable
-  or hostless ones (it fails closed, unlike the rest of this module). It does not
-  pin: Chromium resolves again after the guard did (rebinding), a redirect hop
-  after the first URL is never routed (a public host answering 30x to an internal
-  address gets past), and WebSocket/WebRTC, shared workers and some driver-continued
-  requests are not covered. A
-  pinning CONNECT proxy is the only full fix.
+  between check and connect. On Patchright, the opt-in
+  ``RenderOptions(block_internal=True)`` (#240 part b, #355) makes the check
+  preventive *and* pinned: the context's connections go through
+  ``_backends/_pinning_proxy.py``, which calls :func:`resolve_pinned` once per
+  connection and connects to that exact address, and a route guard aborts
+  internal request URLs early. Both fail closed, unlike the rest of this module.
+  Without that option the browser tier stays post-hoc.
 
 Out of scope: **DNS rebinding** for any caller still using the bare
 `check_ssrf`/`check_redirect` pair (the resolver's answer can change between
 that check and the connection) — closing it needs connecting to a pinned IP,
 which :func:`guarded_fetch` now does for the httpx/curl_cffi tiers (#240 scope
-a; Patchright still lacks a per-hop pin, see above). Obfuscated literal
+a), and ``block_internal`` for Patchright (see above). Obfuscated literal
 encodings (decimal/hex/octal) are unchanged: they are not valid hosts for
 :func:`ipaddress.ip_address`, so they take the resolver path and are judged on
 what they actually resolve to.
@@ -113,7 +108,7 @@ _UNSAFE_NETLOC_RE = re.compile(r"[@\\%\s\x00-\x1f\x7f]")
 # interior hyphens, optional trailing dot. Matches a plain ASCII host AND an
 # IDNA/punycode one ("xn--..." labels are alphanumeric-plus-hyphen); never an IP
 # literal, which is checked separately via :func:`_parse_ip` first.
-_ASCII_HOSTNAME_RE = re.compile(
+ASCII_HOSTNAME_RE = re.compile(
     r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?"
     r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*\.?$"
 )
@@ -315,7 +310,7 @@ def _ascii_pin_url(url: str) -> str:
     whitespace, or control character in the netloc is refused outright — any of these
     is exactly the kind of form ``urlsplit`` (what this guard inspects) and curl's own
     URL/host parser could disagree about. The resulting ASCII host must then be either
-    an IP literal or match :data:`_ASCII_HOSTNAME_RE` (RFC-1035-shaped); anything else
+    an IP literal or match :data:`ASCII_HOSTNAME_RE` (RFC-1035-shaped); anything else
     is refused too. This removes the ``urlsplit``-vs-curl parser-differential surface
     at the root, rather than trying to enumerate every way the two could disagree.
     """
@@ -338,7 +333,7 @@ def _ascii_pin_url(url: str) -> str:
             ascii_host = host.encode("idna").decode("ascii")
         except UnicodeError as exc:
             raise FetchError(f"SSRF guard: could not encode host {host!r}: {url!r}") from exc
-        if not _ASCII_HOSTNAME_RE.match(ascii_host):
+        if not ASCII_HOSTNAME_RE.match(ascii_host):
             raise FetchError(f"SSRF guard: refusing non-hostname host {ascii_host!r}: {url!r}")
         netloc_host = ascii_host
     netloc = netloc_host if parts.port is None else f"{netloc_host}:{parts.port}"
