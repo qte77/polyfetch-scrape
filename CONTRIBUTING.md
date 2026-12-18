@@ -74,6 +74,7 @@ Consuming polyfetch from **another** project or an agent *without installing it*
 - **Always go through `make` or `uv run`.** Never invoke `pip`, bare `pytest`, bare `ruff`, bare `pyright`, or bare `polyfetch`. The single exception is `pip install uv -q` inside `setup_uv` — bootstrap-only.
 - **`make validate` must pass green before any commit.** No `--no-verify`, no skipping hooks.
 - **Tests must not hit the network in `make test`.** Real-network checks live behind the opt-in `e2e` pytest marker.
+- **Run `make test_e2e` before merging a Patchright version change** (a Dependabot or manual `uv.lock` bump). Its two `block_internal` proxy tests are the only check that Patchright still sends loopback and link-local traffic through the pinning proxy; no required CI check covers it ([#442](https://github.com/qte77/polyfetch-scrape/issues/442)).
 
 ## Pre-commit checklist
 
