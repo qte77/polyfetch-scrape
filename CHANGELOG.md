@@ -13,6 +13,23 @@ Per-PR changes are staged as [scriv](https://scriv.readthedocs.io/) fragments in
 
 <!-- scriv-insert-here -->
 
+## [0.16.0] - 2026-12-18
+
+### Changed
+
+- `RenderOptions(block_internal=True)` with a proxy flag in `browser_args` (`--proxy-server`,
+  `--proxy-pac-url`, `--no-proxy-server`) now raises `ValueError`, since that flag would replace
+  the pinning proxy.
+
+### Security
+
+- `RenderOptions(block_internal=True)` / `render_session(..., block_internal=True)` now also
+  pins the browser's connections ([#355](https://github.com/qte77/polyfetch-scrape/issues/355)).
+  The context goes through a local SOCKS5 proxy on `127.0.0.1` that resolves each host once with
+  the shared SSRF guard and connects to that exact address. DNS rebinding and redirect hops to an
+  internal address (including link-local metadata such as `169.254.169.254`) are now refused; the
+  route guard stays as the early layer. WebRTC is still not covered.
+
 ## [0.15.1] - 2026-12-17
 
 ### Fixed
