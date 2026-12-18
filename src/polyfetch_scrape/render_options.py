@@ -155,25 +155,26 @@ class RenderOptions:
       workers are blocked, so their requests do not bypass the route. Not covered: a redirect the
       browser follows after an allowed request, and WebSocket traffic. A guard, not a
       sandbox: the page's scripts still run. Off by default.
-    - ``block_internal``: abort every http(s) request of the context whose host is an
-      internal address (#240 part b), so a page cannot make the browser reach loopback,
-      link-local or cloud-metadata (169.254.169.254, 100.100.100.200), private or
-      otherwise non-global addresses (IPv4-mapped IPv6 included). Each request URL is
-      resolved through the shared SSRF guard; an unresolvable or hostless URL, or a guard
-      error, aborts too (fail closed). The verdict is cached per host and effective port for the
-      context's lifetime (rebinding is open anyway). Service workers are blocked so their
-      requests do not bypass the route. Composes with ``read_only``. No-op on the
-      httpx/curl_cffi tiers. Not covered, so it is a guard and not a sandbox: DNS rebinding
-      (the guard resolves, then Chromium resolves again); redirect hops after the first URL
-      (a route handler sees only that URL, so a public host answering 30x to an internal
-      address gets past); WebSocket and WebRTC traffic; shared workers, which are never
-      intercepted (the driver detaches non-page, non-service-worker targets; verified in
-      patchright 1.64.4 ``coreBundle.js`` ~42070-42105); some paused requests the driver
-      continues without any route (no frame or no networkId, ``coreBundle.js`` ~39297 and
-      ~39372; trigger, e.g. keepalive or beacon requests from a removed iframe, is
-      inferred); ``<link rel=preconnect>`` to an internal host, which may open a TCP
-      connection without any routed request (inferred); and requests the guard misses are
-      still sent. A pinning CONNECT proxy is the full fix. Off by default.
+    - ``block_internal``: stop the page from making the browser reach an internal address
+      (#240 part b, #355): loopback, link-local or cloud-metadata (169.254.169.254,
+      100.100.100.200), private or otherwise non-global addresses (IPv4-mapped IPv6
+      included). Two layers, both using the shared SSRF guard and both failing closed (an
+      unresolvable or hostless target, or a guard error, is refused too):
+
+      - The context's TCP connections go through a local SOCKS5 proxy that resolves each
+        host once, checks the address, and connects to that exact address. This covers
+        DNS rebinding and redirect hops (both tested) and, since every connection of the
+        context uses the proxy, workers, WebSockets and preconnects (per Chromium's proxy
+        docs; not tested here).
+      - A route guard aborts internal http(s) request URLs early, so the page sees
+        ``net::ERR_BLOCKED_BY_CLIENT`` instead of a proxy connection error. Its verdict is
+        cached per host and effective port for the context's lifetime. Service workers
+        are blocked.
+
+      Not covered: WebRTC (UDP, which the proxy does not carry). ``browser_args`` with a
+      proxy flag (``--proxy-server``, ``--proxy-pac-url``, ``--no-proxy-server``) raises
+      ``ValueError``, since it would replace the proxy. Composes with ``read_only``. No-op
+      on the httpx/curl_cffi tiers. Off by default.
     """
 
     wait_until: WaitUntil = "domcontentloaded"
@@ -202,3 +203,15 @@ class RenderOptions:
     capture_network: bool = False
     read_only: bool = False
     block_internal: bool = False
+
+    def __post_init__(self) -> None:
+        if self.block_internal and any(arg.startswith(_PROXY_FLAGS) for arg in self.browser_args):
+            msg = (
+                "block_internal routes the browser through its own pinning proxy; "
+                "drop the proxy flag from browser_args"
+            )
+            raise ValueError(msg)
+
+
+# Chromium flags that would replace the block_internal pinning proxy (#355).
+_PROXY_FLAGS = ("--proxy-server", "--proxy-pac-url", "--no-proxy-server")

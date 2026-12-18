@@ -1406,6 +1406,17 @@ def test_context_kwargs_accepts_a_custom_device_bundle() -> None:
     assert kwargs == custom
 
 
+def test_context_kwargs_pinning_proxy_wins_over_a_custom_device_proxy() -> None:
+    pw = MagicMock()
+    pw.devices = {}
+    custom: dict[str, Any] = {"proxy": {"server": "http://elsewhere.test:3128"}}
+    opts = RenderOptions(device=custom, block_internal=True)
+
+    kwargs = patchright_backend.context_kwargs(pw, opts, "socks5://127.0.0.1:1080")
+
+    assert kwargs["proxy"] == {"server": "socks5://127.0.0.1:1080"}
+
+
 def test_context_kwargs_explicit_fields_still_override_a_custom_device_bundle() -> None:
     pw = MagicMock()
     pw.devices = {}
@@ -2951,6 +2962,29 @@ def test_fetch_attempt_installs_internal_guard_before_the_page_opens(
 
     names = [c[0] for c in context.mock_calls]
     assert names.index("route") < names.index("new_page")
+
+
+@pytest.mark.parametrize("block_internal", [True, False])
+def test_fetch_attempt_uses_the_pinning_proxy_only_with_block_internal(
+    monkeypatch: pytest.MonkeyPatch, block_internal: bool
+) -> None:
+    """#355: block_internal routes the context through a loopback SOCKS5 pinning proxy."""
+    page, _response = _make_pw_chain(monkeypatch)
+
+    patchright_backend.attempt(
+        method="GET",
+        url=_START,
+        headers=None,
+        timeout=5.0,
+        policy=RetryPolicy(max_attempts=1),
+        render=RenderOptions(block_internal=block_internal),
+    )
+
+    proxy = page._test_browser.new_context.call_args.kwargs.get("proxy")
+    if block_internal:
+        assert proxy["server"].startswith("socks5://127.0.0.1:")
+    else:
+        assert proxy is None
 
 
 @pytest.mark.parametrize("name", sorted(MARKERS))

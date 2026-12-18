@@ -468,13 +468,10 @@ with render_session(url, read_only=True, block_internal=True) as s:
     s.shot("landing")
 ```
 
-Still open: DNS rebinding (the guard resolves, then Chromium resolves again); redirect hops
-after the first URL (a public host answering 30x to an internal address gets past); WebSocket
-and WebRTC traffic; shared workers (never intercepted); some requests the driver continues
-without any route, e.g. keepalive or beacon requests from a removed iframe (inferred); and
-`<link rel=preconnect>` to an internal host (inferred). A pinning CONNECT proxy is the only
-full fix. Your own `s.page.route(...)` handler runs before the context routes, so if it calls
-`continue_()` it skips both guards: call `fallback()` instead. Scope: [`docs/api-reference.md`](api-reference.md)
+The browser's connections also go through a local pinning proxy (#355), so DNS rebinding
+and redirect hops are covered; WebRTC is not. Your own `s.page.route(...)` handler runs
+before the context routes, so if it calls `continue_()` it skips both route guards (the
+proxy still applies): call `fallback()` instead. Scope: [`docs/api-reference.md`](api-reference.md)
 (`block_internal`).
 
 ## Framework-controlled inputs — type, don't fill

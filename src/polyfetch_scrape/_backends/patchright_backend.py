@@ -4,6 +4,7 @@ import posixpath
 import re
 import time
 from collections.abc import Mapping
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from difflib import get_close_matches
 from functools import partial
@@ -25,6 +26,7 @@ from polyfetch_scrape._backends import (
     redirect_target,
     unsuccessful_status_error,
 )
+from polyfetch_scrape._backends._pinning_proxy import PinningProxy
 from polyfetch_scrape._platform import ensure_browser_tier_supported
 from polyfetch_scrape.errors import BrowserCrashed, FetchError
 from polyfetch_scrape.render_options import RenderAction, RenderOptions
@@ -70,8 +72,8 @@ def attempt(
     last = _Attempt(None, None, None)
     timeout_ms = int(timeout * 1000)
 
-    with sync_playwright() as pw:
-        ctx_kwargs = context_kwargs(pw, opts)
+    with sync_playwright() as pw, proxy_for(opts) as proxy_server:
+        ctx_kwargs = context_kwargs(pw, opts, proxy_server)
         browser = launch_chromium(pw, opts)
         try:
             for attempt_idx in range(policy.max_attempts):
@@ -328,11 +330,22 @@ def _device_bundle(pw: Any, device: str | Mapping[str, Any]) -> Mapping[str, Any
         ) from None
 
 
-def context_kwargs(pw: Any, opts: RenderOptions) -> dict[str, Any]:
+def proxy_for(opts: RenderOptions) -> AbstractContextManager[str | None]:
+    """With ``opts.block_internal``, the pinning proxy (#355); else a no-op yielding ``None``.
+
+    Enter it before the context is created and pass what it yields to ``context_kwargs``.
+    """
+    if opts.block_internal:
+        return PinningProxy()
+    return contextlib.nullcontext()
+
+
+def context_kwargs(pw: Any, opts: RenderOptions, proxy_server: str | None = None) -> dict[str, Any]:
     """Build browser.new_context(**kwargs) from RenderOptions emulation/video fields.
 
     Device bundle first (user_agent/viewport/is_mobile/...), then explicit fields override
-    it. record_video_* map to Patchright's {width,height} shape.
+    it. record_video_* map to Patchright's {width,height} shape. ``proxy_server`` is the
+    URL ``proxy_for`` yielded, if any.
     """
     kwargs: dict[str, Any] = {}
     if opts.device is not None:
@@ -361,6 +374,8 @@ def context_kwargs(pw: Any, opts: RenderOptions) -> dict[str, Any]:
     if opts.read_only or opts.block_internal:
         # Routes don't see requests a service worker intercepts, so block service workers.
         kwargs["service_workers"] = "block"
+    if proxy_server is not None:  # last, so a custom device bundle cannot replace it
+        kwargs["proxy"] = {"server": proxy_server}
     return kwargs
 
 
@@ -404,11 +419,10 @@ def attach_internal_guard(context: Any, opts: RenderOptions) -> None:
     schemes (``data:``, ``blob:``, ``about:``) call ``route.fallback()``, so this
     guard chains with ``read_only``'s whatever the registration order.
 
-    The verdict is cached per (host, effective port) for the context's lifetime. Not
-    closed: DNS rebinding (this check resolves, then Chromium resolves again), redirect
-    hops after the first URL (a public host answering 30x to an internal address gets
-    past), WebSocket and WebRTC traffic, shared workers, and requests the driver
-    continues without routing. Details: ``RenderOptions.block_internal``.
+    The verdict is cached per (host, effective port) for the context's lifetime. This is
+    the early layer that gives the page a clear ``ERR_BLOCKED_BY_CLIENT``; what routes
+    miss (rebinding, redirect hops, workers, WebSockets) is left to the pinning proxy from
+    ``proxy_for``. Details: ``RenderOptions.block_internal``.
     """
     if not opts.block_internal:
         return
@@ -416,7 +430,7 @@ def attach_internal_guard(context: Any, opts: RenderOptions) -> None:
     # Verdict per (host, effective port) for this context's lifetime, allow and deny alike.
     # resolve_pinned blocks on DNS with no timeout and this handler runs inline on the
     # dispatcher, so N subresources would otherwise resolve one after another. Weakens
-    # nothing: rebinding is open on this tier regardless (Chromium resolves on its own).
+    # nothing: the pinning proxy checks every connection again.
     verdicts: dict[tuple[str | None, int], bool] = {}
 
     def handle(route: Any, request: Any) -> None:
