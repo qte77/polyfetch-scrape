@@ -101,6 +101,25 @@ Three of the eleven carry no stable marker (two block pages served as `200` with
 - Patchright tracks upstream Playwright closely: at probe time, upstream Playwright is `v1.59.1` ([microsoft/playwright releases](https://github.com/microsoft/playwright/releases)) and Patchright is `v1.58.2` ([Patchright PyPI](https://pypi.org/project/patchright/)) — typically <1 minor version of lag. Patchright README notes: *"bugs due to Playwright codebase changes may occur. Fixes for these bugs might take a few days to be released"* ([README → Development](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python#development)).
 - "Stars aren't a quality signal" applies here — Patchright's star count, a small fraction of Playwright's, reflects niche audience, not maturity. Better signals: upstream-tracking releases, listed in active anti-detect comparisons (this doc), and the explicit list of bot-detection products it claims to pass ([README → Stealth](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python#stealth): Brotector, Cloudflare, Kasada, Akamai, Shape/F5, Datadome, Fingerprint.com, CreepJS, Sannysoft, Incolumitas, IPHey, Browserscan, Pixelscan).
 
+## Benchmark: a public 100-URL list ([#368](https://github.com/qte77/polyfetch-scrape/issues/368))
+
+String's [web-data-frontier-benchmark](https://github.com/usestring/web-data-frontier-benchmark) (MIT) publishes 100 URLs, each with a text the page should contain. We ran polyfetch's default chain against that list at upstream commit `b1094d5`, using our own script and only their URL list and pass rule. The pass rule: a `2xx` status and the expected text found in the body, ignoring case.
+
+**Setup, the same for every run:** dev container with one datacenter IP; `fetch(url, retry=RetryPolicy(max_attempts=1), timeout=60)`, i.e. the full chain httpx → curl_cffi → patchright (headless); one attempt per URL; 3 workers. Only scores and counts are published here, no page bodies.
+
+| Run | Date | polyfetch | Score | Passes on httpx / curl_cffi / patchright |
+|---|---|---|---|---|
+| 1 | 2026-12-11 | before #387 | 15/100 | 13 / 2 / 0 |
+| 2 | 2026-12-14 | `4242f7c` (with #387) | 16/100 | 12 / 2 / 0 |
+| 3 | 2026-12-17 | v0.15.1 (with #406, #407) | **23/100** | 17 / 3 / 0 |
+
+- **What moved the score:** [#387](https://github.com/qte77/polyfetch-scrape/issues/387) turned small `2xx` challenge pages from false successes into soft blocks (13 false successes in run 1, 5 in run 2). [#406](https://github.com/qte77/polyfetch-scrape/issues/406) made httpx and curl_cffi follow redirects: runs that ended on a `3xx` went from 16 to 1, and 7 of those sites now pass.
+- **Run 3 failures:** `FingerprintBlock` 44, `FetchError` 12, `AuthRequired` 5, `LegalBlock` 1; 22 `2xx` responses lacked the expected text in a case-sensitive match (3 of them match ignoring case).
+- **The browser tier turned no failure into a pass** in any run: every site that httpx and curl_cffi failed on, the headless browser on the same datacenter IP failed on too.
+- **Stricter reading:** 12 of the run-3 passes carry a `captcha` or DataDome marker inside otherwise real content; counting those as failures gives 8.
+
+> Point-in-time, one datacenter IP. Site-side drift between runs was about as large as the polyfetch changes, so read the differences as indicative. Not comparable with String's own published scores, which use other IPs, 5 attempts and hosted services. Re-run before relying on these numbers.
+
 ## Camoufox licence review (2026-12-10, [#330](https://github.com/qte77/polyfetch-scrape/issues/330) / [#331](https://github.com/qte77/polyfetch-scrape/issues/331))
 
 Question: may the `camoufox` Docker target install and fetch Camoufox? Sources are first-party only (PyPI metadata, the GitHub API, the repos' own LICENSE files and docs); all of it was read as data, nothing was run. This is a reading of the published licences, not legal advice.
