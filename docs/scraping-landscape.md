@@ -101,6 +101,28 @@ Three of the eleven carry no stable marker (two block pages served as `200` with
 - Patchright tracks upstream Playwright closely: at probe time, upstream Playwright is `v1.59.1` ([microsoft/playwright releases](https://github.com/microsoft/playwright/releases)) and Patchright is `v1.58.2` ([Patchright PyPI](https://pypi.org/project/patchright/)) — typically <1 minor version of lag. Patchright README notes: *"bugs due to Playwright codebase changes may occur. Fixes for these bugs might take a few days to be released"* ([README → Development](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python#development)).
 - "Stars aren't a quality signal" applies here — Patchright's star count, a small fraction of Playwright's, reflects niche audience, not maturity. Better signals: upstream-tracking releases, listed in active anti-detect comparisons (this doc), and the explicit list of bot-detection products it claims to pass ([README → Stealth](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python#stealth): Brotector, Cloudflare, Kasada, Akamai, Shape/F5, Datadome, Fingerprint.com, CreepJS, Sannysoft, Incolumitas, IPHey, Browserscan, Pixelscan).
 
+## Benchmark: a public 100-URL list ([#368](https://github.com/qte77/polyfetch-scrape/issues/368))
+
+String's [web-data-frontier-benchmark](https://github.com/usestring/web-data-frontier-benchmark) (MIT) publishes 100 URLs, each with a text the page should contain. We ran polyfetch's default chain against that list at upstream commit `b1094d5`, using our own script and only their URL list and pass rule. The pass rule: a `2xx` status and the expected text found in the body, ignoring case.
+
+**Setup, the same for every run:** dev container with one datacenter IP; `fetch(url, retry=RetryPolicy(max_attempts=1), timeout=60)`, i.e. the full chain httpx → curl_cffi → patchright (headless); one attempt per URL; 3 workers. Only scores and counts are published here, no page bodies.
+
+| Run | Date | polyfetch | Score | Passes by the tier that returned them: httpx / curl_cffi / patchright |
+|---|---|---|---|---|
+| 1 | 2026-12-11 | before #387 | 15/100 | 13 / 2 / 0 |
+| 2 | 2026-12-14 | `4242f7c` (with #387) | 16/100 | 13 / 3 / 0 |
+| 3 | 2026-12-17 | v0.15.1 (with #406) | **23/100** | 19 / 4 / 0 |
+
+All counts in this section use the pass rule above (case ignored).
+
+- **Effect of [#387](https://github.com/qte77/polyfetch-scrape/issues/387)** (small `2xx` challenge pages count as a [soft block](glossary.md#soft-block)): `2xx` responses returned as success without the expected text fell from 13 in run 1 to 5 in run 2. It did not move the score; the one extra pass in run 2 was a site that answered differently that day.
+- **Effect of [#406](https://github.com/qte77/polyfetch-scrape/issues/406)** (httpx and curl_cffi follow redirects): runs that ended on a `3xx` fell from 16 in run 2 to 1 in run 3, and 7 of those sites now pass. Sites also changed in both directions between the two runs, so not all of the 7-point gain is #406.
+- **Run 3, the 77 URLs that did not pass:** 62 raised an error (`FingerprintBlock` 44, `FetchError` 12, `AuthRequired` 5, `LegalBlock` 1; see [USING.md](../USING.md#errors--exit-codes)), 14 returned a `2xx` without the expected text, and 1 ended on a redirect.
+- **No pass came from the browser tier** in any run (0 of 100 each time).
+- **Stricter reading:** 14 of the 23 run-3 passes contain the word `captcha` or a DataDome marker somewhere in otherwise real content; counting those as failures leaves 9.
+
+> Point-in-time, one datacenter IP. Site-side drift between runs was about as large as the polyfetch changes, so read the differences as indicative. Not comparable with String's own published scores, which use residential IPs, 5 attempts and vendor APIs. Re-run before relying on these numbers.
+
 ## Camoufox licence review (2026-12-10, [#330](https://github.com/qte77/polyfetch-scrape/issues/330) / [#331](https://github.com/qte77/polyfetch-scrape/issues/331))
 
 Question: may the `camoufox` Docker target install and fetch Camoufox? Sources are first-party only (PyPI metadata, the GitHub API, the repos' own LICENSE files and docs); all of it was read as data, nothing was run. This is a reading of the published licences, not legal advice.
