@@ -348,8 +348,6 @@ def context_kwargs(pw: Any, opts: RenderOptions, proxy_server: str | None = None
     URL ``proxy_for`` yielded, if any.
     """
     kwargs: dict[str, Any] = {}
-    if proxy_server is not None:
-        kwargs["proxy"] = {"server": proxy_server}
     if opts.device is not None:
         kwargs.update(_device_bundle(pw, opts.device))
     if opts.viewport is not None:
@@ -376,6 +374,8 @@ def context_kwargs(pw: Any, opts: RenderOptions, proxy_server: str | None = None
     if opts.read_only or opts.block_internal:
         # Routes don't see requests a service worker intercepts, so block service workers.
         kwargs["service_workers"] = "block"
+    if proxy_server is not None:  # last, so a custom device bundle cannot replace it
+        kwargs["proxy"] = {"server": proxy_server}
     return kwargs
 
 

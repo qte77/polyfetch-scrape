@@ -21,6 +21,8 @@ trusted, which is why ``RenderOptions`` refuses a user proxy flag with
 """
 
 import contextlib
+import ipaddress
+import re
 import selectors
 import socket
 import socketserver
@@ -37,6 +39,10 @@ _CONNECT_TIMEOUT = 10.0
 _CHUNK = 65536
 
 _SUCCEEDED, _NOT_ALLOWED, _REFUSED, _CMD_UNSUPPORTED, _ATYP_UNSUPPORTED = 0, 2, 5, 7, 8
+
+# A CONNECT name: host-name characters (underscore included, which real hosts use)
+# plus ":" for an IPv6 literal. Nothing a URL parser treats as a delimiter.
+_SOCKS_NAME_RE = re.compile(r"[A-Za-z0-9_.:-]{1,255}")
 
 
 class _RefusedError(Exception):
@@ -76,16 +82,22 @@ def _read_host(sock: socket.socket, atyp: int) -> str:
         return f"[{socket.inet_ntop(socket.AF_INET6, _recv_exact(sock, 16))}]"
     if atyp != 3:
         raise _RefusedError(_ATYP_UNSUPPORTED)
-    from polyfetch_scrape.utils._ssrf import ASCII_HOSTNAME_RE  # lazy, see _default_verdict
-
     raw = _recv_exact(sock, _recv_exact(sock, 1)[0])
     try:
         name = raw.decode("ascii")
     except UnicodeDecodeError:
         raise _RefusedError(_NOT_ALLOWED) from None
-    if not ASCII_HOSTNAME_RE.match(name):
+    # Chromium always sends ATYP 3: names, and IP literals as text (IPv6 unbracketed).
+    # Only these characters reach the verdict URL, so it cannot parse differently.
+    if not _SOCKS_NAME_RE.fullmatch(name):
         raise _RefusedError(_NOT_ALLOWED)
-    return name
+    if ":" not in name:
+        return name
+    try:
+        ipaddress.IPv6Address(name)
+    except ValueError:
+        raise _RefusedError(_NOT_ALLOWED) from None
+    return f"[{name}]"
 
 
 def _pin(verdict: Verdict, host: str, port: int) -> str:
@@ -184,7 +196,11 @@ class _Handler(socketserver.BaseRequestHandler):
         except _RefusedError as refused:
             _reply(client, refused.code)
             return None
-        _reply(client, _SUCCEEDED)
+        try:
+            _reply(client, _SUCCEEDED)
+        except OSError:
+            upstream.close()  # the client went away before the relay started
+            raise
         return upstream
 
 

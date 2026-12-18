@@ -147,7 +147,45 @@ def test_ip_literal_targets_go_through_the_verdict(atyp: int, addr: bytes, expec
     assert calls == [expected]
 
 
-@pytest.mark.parametrize("name", ["a@b.test", "evil.test/x", "x y", ""], ids=repr)
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("203.0.113.7", "http://203.0.113.7:81/"),
+        ("2001:db8::1", "http://[2001:db8::1]:81/"),
+        ("::ffff:7f00:1", "http://[::ffff:7f00:1]:81/"),
+        ("foo_bar.test", "http://foo_bar.test:81/"),
+    ],
+    ids=["ipv4", "ipv6", "ipv4-mapped", "underscore"],
+)
+def test_domain_targets_as_chromium_sends_them_go_through_the_verdict(
+    name: str, expected: str
+) -> None:
+    # Chromium always sends ATYP 3, with IP literals as text and IPv6 unbracketed.
+    calls, verdict = _recording(lambda _url: None)
+    with PinningProxy(verdict=verdict) as server_url:
+        proxy_port = int(server_url.rsplit(":", 1)[1])
+        with _connect(proxy_port, 3, _domain(name), 81) as sock:
+            assert _reply_code(sock) == _NOT_ALLOWED
+    assert calls == [expected]
+
+
+@pytest.mark.parametrize("name", ["127.0.0.1", "::1", "::ffff:7f00:1", "169.254.169.254"])
+def test_internal_literals_are_refused_by_the_real_guard(
+    name: str, echo_server: tuple[int, list[int]]
+) -> None:
+    echo_port, accepted = echo_server
+    with PinningProxy() as server_url:
+        proxy_port = int(server_url.rsplit(":", 1)[1])
+        with _connect(proxy_port, 3, _domain(name), echo_port) as sock:
+            assert _reply_code(sock) == _NOT_ALLOWED
+    assert accepted == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["a@b.test", "evil.test/x", "x y", "", "x.test\n", "1::1%x", "::zz", "a:b.test", "[::1]"],
+    ids=repr,
+)
 def test_malformed_domain_is_refused_without_a_verdict(name: str) -> None:
     calls, verdict = _recording(lambda _url: "127.0.0.1")
     with PinningProxy(verdict=verdict) as server_url:

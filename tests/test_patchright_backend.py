@@ -1406,6 +1406,17 @@ def test_context_kwargs_accepts_a_custom_device_bundle() -> None:
     assert kwargs == custom
 
 
+def test_context_kwargs_pinning_proxy_wins_over_a_custom_device_proxy() -> None:
+    pw = MagicMock()
+    pw.devices = {}
+    custom: dict[str, Any] = {"proxy": {"server": "http://elsewhere.test:3128"}}
+    opts = RenderOptions(device=custom, block_internal=True)
+
+    kwargs = patchright_backend.context_kwargs(pw, opts, "socks5://127.0.0.1:1080")
+
+    assert kwargs["proxy"] == {"server": "socks5://127.0.0.1:1080"}
+
+
 def test_context_kwargs_explicit_fields_still_override_a_custom_device_bundle() -> None:
     pw = MagicMock()
     pw.devices = {}

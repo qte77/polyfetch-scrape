@@ -108,7 +108,7 @@ _UNSAFE_NETLOC_RE = re.compile(r"[@\\%\s\x00-\x1f\x7f]")
 # interior hyphens, optional trailing dot. Matches a plain ASCII host AND an
 # IDNA/punycode one ("xn--..." labels are alphanumeric-plus-hyphen); never an IP
 # literal, which is checked separately via :func:`_parse_ip` first.
-ASCII_HOSTNAME_RE = re.compile(
+_ASCII_HOSTNAME_RE = re.compile(
     r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?"
     r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*\.?$"
 )
@@ -310,7 +310,7 @@ def _ascii_pin_url(url: str) -> str:
     whitespace, or control character in the netloc is refused outright — any of these
     is exactly the kind of form ``urlsplit`` (what this guard inspects) and curl's own
     URL/host parser could disagree about. The resulting ASCII host must then be either
-    an IP literal or match :data:`ASCII_HOSTNAME_RE` (RFC-1035-shaped); anything else
+    an IP literal or match :data:`_ASCII_HOSTNAME_RE` (RFC-1035-shaped); anything else
     is refused too. This removes the ``urlsplit``-vs-curl parser-differential surface
     at the root, rather than trying to enumerate every way the two could disagree.
     """
@@ -333,7 +333,7 @@ def _ascii_pin_url(url: str) -> str:
             ascii_host = host.encode("idna").decode("ascii")
         except UnicodeError as exc:
             raise FetchError(f"SSRF guard: could not encode host {host!r}: {url!r}") from exc
-        if not ASCII_HOSTNAME_RE.match(ascii_host):
+        if not _ASCII_HOSTNAME_RE.match(ascii_host):
             raise FetchError(f"SSRF guard: refusing non-hostname host {ascii_host!r}: {url!r}")
         netloc_host = ascii_host
     netloc = netloc_host if parts.port is None else f"{netloc_host}:{parts.port}"
