@@ -22,6 +22,7 @@ from polyfetch_scrape._backends import (
     redirect_target,
     unsuccessful_status_error,
 )
+from polyfetch_scrape._backends._proxy import ProxyConfig
 from polyfetch_scrape._backends._stream import (
     deadline_for,
     end_at_decode_error,
@@ -90,6 +91,7 @@ def attempt(
     pinned_host: str | None = None,
     stream_to: Path | None = None,
     max_bytes: int = 0,
+    proxy: ProxyConfig | None = None,
 ) -> Response:
     last = _Attempt(None, None, None)
     # httpx's timeout is per operation (connect, each read); the whole attempt is
@@ -105,6 +107,8 @@ def attempt(
         # default certifi store. See the equivalent decision for curl in
         # curl_backend._session_kwargs.
         client_kwargs["trust_env"] = False
+    if proxy is not None:  # an explicit proxy also ignores HTTP(S)_PROXY / NO_PROXY
+        client_kwargs["proxy"] = httpx.Proxy(proxy.server, auth=proxy.auth)
 
     with httpx.Client(**client_kwargs) as client:
         for attempt_idx in range(policy.max_attempts):

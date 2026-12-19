@@ -23,6 +23,7 @@ from polyfetch_scrape._backends import (
     redirect_target,
     unsuccessful_status_error,
 )
+from polyfetch_scrape._backends._proxy import ProxyConfig
 from polyfetch_scrape._backends._stream import (
     deadline_for,
     end_at_decode_error,
@@ -65,10 +66,15 @@ def attempt(
     pinned_host: str | None = None,
     stream_to: Path | None = None,
     max_bytes: int = 0,
+    proxy: ProxyConfig | None = None,
 ) -> Response:
     last = _Attempt(None, None, None)
     session_cls = cast(Any, curl_requests).Session
     session_kwargs = _with_total_timeout(_session_kwargs(url, pinned_ip, pinned_host), timeout)
+    if proxy is not None:
+        # trust_env=False sets an empty NOPROXY: libcurl reads no_proxy on its own and
+        # would otherwise send a matching host around the caller's proxy.
+        session_kwargs.update(proxy=proxy.server, proxy_auth=proxy.auth, trust_env=False)
 
     with session_cls(impersonate=browser, **session_kwargs) as session:
         for attempt_idx in range(policy.max_attempts):

@@ -8,6 +8,7 @@ from curl_cffi import requests as curl_requests
 from curl_cffi.const import CurlOpt
 
 from polyfetch_scrape._backends import FingerprintBlock, curl_backend
+from polyfetch_scrape._backends._proxy import parse_proxy
 from polyfetch_scrape.errors import AuthRequired, FetchError, GoneError, LegalBlock
 from polyfetch_scrape.retry import RETRY_AFTER_CAP_S, RetryPolicy
 from tests._challenge_pages import MARKERS
@@ -895,3 +896,46 @@ def test_curl_backend_429_not_retried_when_policy_excludes_it(
 
     assert type(excinfo.value) is FetchError
     assert session_cls.return_value.request.call_count == 1
+
+
+def test_curl_backend_sends_the_request_through_the_proxy(
+    forward_proxy: tuple[int, list[tuple[str, str | None]]],
+) -> None:
+    """Real loopback proxy and real curl_cffi Session, no mocks (#228)."""
+    port, seen = forward_proxy
+
+    resp = curl_backend.attempt(
+        method="GET",
+        url="http://target.invalid/page",
+        headers=None,
+        timeout=5.0,
+        policy=RetryPolicy(max_attempts=1),
+        proxy=parse_proxy(f"http://us%40er:p%3Ass@127.0.0.1:{port}"),
+    )
+
+    assert resp.body == b"ok-from-proxy"
+    assert len(seen) == 1
+    assert seen[0][0] == "GET http://target.invalid/page HTTP/1.1"
+    assert seen[0][1] == "Basic dXNAZXI6cDpzcw=="
+
+
+def test_curl_backend_proxy_is_not_bypassed_by_no_proxy(
+    monkeypatch: pytest.MonkeyPatch, forward_proxy: tuple[int, list[tuple[str, str | None]]]
+) -> None:
+    """libcurl reads ``no_proxy`` itself; an explicit proxy must still be used."""
+    monkeypatch.setenv("NO_PROXY", "*")
+    monkeypatch.setenv("no_proxy", "*")
+    port, seen = forward_proxy
+
+    resp = curl_backend.attempt(
+        method="GET",
+        url="http://target.invalid/page",
+        headers=None,
+        timeout=5.0,
+        policy=RetryPolicy(max_attempts=1),
+        proxy=parse_proxy(f"http://127.0.0.1:{port}"),
+    )
+
+    assert resp.body == b"ok-from-proxy"
+    assert [line for line, _auth in seen] == ["GET http://target.invalid/page HTTP/1.1"]
+    assert seen[0][1] is None

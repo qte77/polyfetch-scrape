@@ -6,6 +6,7 @@ import pytest
 import respx
 
 from polyfetch_scrape._backends import FingerprintBlock
+from polyfetch_scrape._backends._proxy import parse_proxy
 from polyfetch_scrape.client import FetchError, fetch
 from polyfetch_scrape.errors import GoneError, LegalBlock
 from polyfetch_scrape.render_options import RenderOptions
@@ -307,6 +308,7 @@ def test_fetch_falls_through_to_patchright_when_curl_blocked(
         timeout: float,
         policy: RetryPolicy,
         render: RenderOptions | None = None,
+        proxy: object = None,
     ) -> Response:
         captured_kwargs["wait_for_selector"] = render.wait_for_selector if render else None
         return pw_resp
@@ -765,3 +767,99 @@ def test_fetch_429_honours_retry_after_then_succeeds_on_httpx(
     assert resp.status == 200
     assert resp.backend == "httpx"
     assert slept == [3.0]
+
+
+# --------------------------------------------------------------------------- #
+# proxy= passthrough (#228)
+# --------------------------------------------------------------------------- #
+
+
+def test_fetch_passes_the_parsed_proxy_to_every_tier(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, object] = {}
+
+    def blocked(name: str) -> object:
+        def fake(*_a: object, **kw: object) -> Response:
+            seen[name] = kw.get("proxy")
+            raise FingerprintBlock("blocked")
+
+        return fake
+
+    def fake_pw(*_a: object, **kw: object) -> Response:
+        seen["patchright"] = kw.get("proxy")
+        return _backend_response("patchright")
+
+    monkeypatch.setattr("polyfetch_scrape._backends.httpx_backend.attempt", blocked("httpx"))
+    monkeypatch.setattr("polyfetch_scrape._backends.curl_backend.attempt", blocked("curl_cffi"))
+    monkeypatch.setattr("polyfetch_scrape._backends.patchright_backend.attempt", fake_pw)
+
+    fetch("https://example.com", proxy="http://user:pw@proxy.test:8080")
+
+    expected = parse_proxy("http://user:pw@proxy.test:8080")
+    assert seen == {"httpx": expected, "curl_cffi": expected, "patchright": expected}
+
+
+def test_fetch_without_proxy_passes_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[object] = []
+
+    def fake_httpx(*_a: object, **kw: object) -> Response:
+        seen.append(kw.get("proxy", "missing"))
+        return _backend_response("httpx")
+
+    monkeypatch.setattr("polyfetch_scrape._backends.httpx_backend.attempt", fake_httpx)
+
+    fetch("https://example.com", tier="httpx")
+
+    assert seen == [None]
+
+
+def test_fetch_rejects_a_bad_proxy_url_before_any_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*_a: object, **_kw: object) -> Response:
+        raise AssertionError("no request expected")
+
+    monkeypatch.setattr("polyfetch_scrape._backends.httpx_backend.attempt", fail)
+
+    with pytest.raises(FetchError, match="proxy"):
+        fetch("https://example.com", tier="httpx", proxy="socks5://proxy.test:1080")
+
+
+def test_fetch_refuses_proxy_with_block_internal() -> None:
+    with pytest.raises(FetchError, match="block_internal=False"):
+        fetch(
+            "https://example.com",
+            proxy="http://proxy.test:8080",
+            render=RenderOptions(block_internal=True),
+        )
+
+
+def test_fetch_refuses_proxy_with_a_pin() -> None:
+    with pytest.raises(FetchError, match="pinned_ip"):
+        fetch(
+            "https://example.com",
+            tier="httpx",
+            proxy="http://proxy.test:8080",
+            pinned_ip="93.184.216.34",
+            pinned_host="example.com",
+        )
+
+
+@pytest.mark.parametrize(
+    "flag", ["--proxy-server=http://other.test:3128", "--proxy-pac-url=x", "--no-proxy-server"]
+)
+def test_fetch_refuses_proxy_with_a_browser_proxy_flag(flag: str) -> None:
+    with pytest.raises(FetchError, match="browser_args"):
+        fetch(
+            "https://example.com",
+            proxy="http://proxy.test:8080",
+            render=RenderOptions(browser_args=(flag,)),
+        )
+
+
+def test_fetch_proxy_error_never_echoes_the_password() -> None:
+    with pytest.raises(FetchError) as excinfo:
+        fetch(
+            "https://example.com",
+            proxy="http://user:s3cret@proxy.test:8080",
+            render=RenderOptions(block_internal=True),
+        )
+
+    assert "s3cret" not in str(excinfo.value)

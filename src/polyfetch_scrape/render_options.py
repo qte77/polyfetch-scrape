@@ -205,7 +205,9 @@ class RenderOptions:
     block_internal: bool = False
 
     def __post_init__(self) -> None:
-        if self.block_internal and any(arg.startswith(_PROXY_FLAGS) for arg in self.browser_args):
+        if self.block_internal and any(
+            arg.startswith(BROWSER_PROXY_FLAGS) for arg in self.browser_args
+        ):
             msg = (
                 "block_internal routes the browser through its own pinning proxy; "
                 "drop the proxy flag from browser_args"
@@ -214,4 +216,4 @@ class RenderOptions:
 
 
 # Chromium flags that would replace the block_internal pinning proxy (#355).
-_PROXY_FLAGS = ("--proxy-server", "--proxy-pac-url", "--no-proxy-server")
+BROWSER_PROXY_FLAGS = ("--proxy-server", "--proxy-pac-url", "--no-proxy-server")

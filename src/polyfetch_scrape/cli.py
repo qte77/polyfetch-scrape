@@ -497,6 +497,17 @@ def fetch_cmd(
             min=0,
         ),
     ] = DEFAULT_MAX_BYTES,
+    proxy: Annotated[
+        str | None,
+        typer.Option(
+            "--proxy",
+            envvar="POLYFETCH_PROXY",
+            show_envvar=True,
+            help="Send every tier through this forward proxy: http://[user:password@]host[:port]. "
+            "Put credentials in the env var: the command line shows in ps. "
+            "Not with --archive-fallback.",
+        ),
+    ] = None,
 ) -> None:
     """Fetch a single URL through the fallback chain."""
     if output is not None and show_body:
@@ -510,6 +521,7 @@ def fetch_cmd(
             method=method,
             has_body=body_json is not None or body_content is not None,
             private_request=storage_state is not None,
+            proxied=proxy is not None,
         )
     _ensure_output_dirs(screenshot_out, video_out, har_out)
     render = _build_render_options(
@@ -548,6 +560,7 @@ def fetch_cmd(
             follow_redirects=follow,
             max_redirects=max_redirects,
             max_bytes=max_bytes,
+            proxy=proxy,
         )
     except ValueError as exc:  # bad argument (e.g. unknown device preset) — not a fetch failure
         raise typer.BadParameter(str(exc)) from exc
@@ -575,9 +588,17 @@ _NOT_ARCHIVABLE = (GoneError, AuthRequired, LegalBlock)
 
 
 def _check_archive_fallback(
-    url: str, *, method: str, has_body: bool, private_request: bool
+    url: str, *, method: str, has_body: bool, private_request: bool, proxied: bool
 ) -> None:
-    """``--archive-fallback`` is for public GET pages only; refuse before any fetch (#332)."""
+    """``--archive-fallback`` is for public GET pages only; refuse before any fetch (#332).
+
+    Also refused with ``--proxy`` (#228): the archive read would go direct, around it.
+    """
+    if proxied:
+        raise typer.BadParameter(
+            "--archive-fallback reads the archive directly, not through --proxy "
+            "(or POLYFETCH_PROXY); use one or the other"
+        )
     if method.upper() != "GET" or has_body:
         raise typer.BadParameter("--archive-fallback works only for a GET without a request body")
     reason = archive_refusal(url, private_request=private_request)

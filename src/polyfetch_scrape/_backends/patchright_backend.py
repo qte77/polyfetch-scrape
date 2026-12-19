@@ -27,6 +27,7 @@ from polyfetch_scrape._backends import (
     unsuccessful_status_error,
 )
 from polyfetch_scrape._backends._pinning_proxy import PinningProxy
+from polyfetch_scrape._backends._proxy import ProxyConfig
 from polyfetch_scrape._platform import ensure_browser_tier_supported
 from polyfetch_scrape.errors import BrowserCrashed, FetchError
 from polyfetch_scrape.render_options import RenderAction, RenderOptions
@@ -60,6 +61,7 @@ def attempt(
     timeout: float,
     policy: RetryPolicy,
     render: RenderOptions | None = None,
+    proxy: ProxyConfig | None = None,
 ) -> Response:
     # Platform gate first: no musllinux patchright wheel, so fail with the named
     # limitation + workaround instead of a cryptic browser-launch error (#197).
@@ -73,7 +75,7 @@ def attempt(
     timeout_ms = int(timeout * 1000)
 
     with sync_playwright() as pw, proxy_for(opts) as proxy_server:
-        ctx_kwargs = context_kwargs(pw, opts, proxy_server)
+        ctx_kwargs = context_kwargs(pw, opts, proxy_server, proxy=proxy)
         browser = launch_chromium(pw, opts)
         try:
             for attempt_idx in range(policy.max_attempts):
@@ -340,12 +342,19 @@ def proxy_for(opts: RenderOptions) -> AbstractContextManager[str | None]:
     return contextlib.nullcontext()
 
 
-def context_kwargs(pw: Any, opts: RenderOptions, proxy_server: str | None = None) -> dict[str, Any]:
+def context_kwargs(
+    pw: Any,
+    opts: RenderOptions,
+    proxy_server: str | None = None,
+    *,
+    proxy: ProxyConfig | None = None,
+) -> dict[str, Any]:
     """Build browser.new_context(**kwargs) from RenderOptions emulation/video fields.
 
     Device bundle first (user_agent/viewport/is_mobile/...), then explicit fields override
     it. record_video_* map to Patchright's {width,height} shape. ``proxy_server`` is the
-    URL ``proxy_for`` yielded, if any.
+    URL ``proxy_for`` yielded, if any; else ``proxy`` is the caller's proxy (#228), with
+    its credentials in their own fields. ``fetch()`` never passes both.
     """
     kwargs: dict[str, Any] = {}
     if opts.device is not None:
@@ -376,7 +385,17 @@ def context_kwargs(pw: Any, opts: RenderOptions, proxy_server: str | None = None
         kwargs["service_workers"] = "block"
     if proxy_server is not None:  # last, so a custom device bundle cannot replace it
         kwargs["proxy"] = {"server": proxy_server}
+    elif proxy is not None:
+        kwargs["proxy"] = _proxy_settings(proxy)
     return kwargs
+
+
+def _proxy_settings(proxy: ProxyConfig) -> dict[str, str]:
+    """Patchright's ``ProxySettings`` for the caller's proxy: credentials in their own fields."""
+    settings = {"server": proxy.server}
+    if proxy.auth is not None:
+        settings["username"], settings["password"] = proxy.auth
+    return settings
 
 
 def attach_read_only_guard(context: Any, url: str, opts: RenderOptions) -> None:
