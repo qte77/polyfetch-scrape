@@ -13,6 +13,16 @@ Per-PR changes are staged as [scriv](https://scriv.readthedocs.io/) fragments in
 
 <!-- scriv-insert-here -->
 
+## [0.17.0] - 2026-12-19
+
+### Added
+
+- `fetch(proxy=...)` and `polyfetch fetch --proxy URL` (env `POLYFETCH_PROXY`) send every tier through one caller-supplied `http://[user:password@]host[:port]` forward proxy, for sites that block the egress IP on every tier ([#228](https://github.com/qte77/polyfetch-scrape/issues/228)). Credentials go to each library in their own fields, never inside a URL, and errors never repeat the proxy URL. `HTTP(S)_PROXY` and `NO_PROXY` don't apply while it is set. Refused before any request: an `https://`/`socks5://` or malformed proxy URL, a pin (`pinned_ip`/`pinned_host`), `RenderOptions(block_internal=True)` (pass `block_internal=False` to use the proxy without that guard), a proxy flag in `browser_args`, and on the CLI `--archive-fallback`, whose archive read would go around the proxy. No rotation or pools.
+
+### Fixed
+
+- Patchright tier: with `wait_until="networkidle"`, a challenge page that keeps polling now reports its 403 block (status, headers, body excerpt) instead of timing out on every attempt. The status is checked when the navigation commits, before the requested load state is awaited ([#446](https://github.com/qte77/polyfetch-scrape/issues/446)).
+
 ## [0.16.0] - 2026-12-18
 
 ### Changed
