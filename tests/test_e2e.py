@@ -430,6 +430,55 @@ def test_fetch_extra_http_headers_merge_with_fetch_headers(local_fixture_server)
     assert "X-Render-Only=from-render-options" in text
 
 
+# --- Layer E2: a challenge page that polls forever -- a LOCAL fixture. Under
+# wait_until="networkidle" its 403 must surface as a block, not as a navigation timeout. ---
+
+_CHALLENGE_PAGE = (
+    "<html><body>checking your browser"
+    "<script>setInterval(() => fetch('/poll'), 100);</script></body></html>"
+)
+
+
+class _PollingChallengeHandler(http.server.BaseHTTPRequestHandler):
+    """``/`` answers 403 with a page that fetches ``/poll`` every 100 ms, so the network
+    never goes idle; ``/poll`` answers 200."""
+
+    def do_GET(self) -> None:
+        status, body = (403, _CHALLENGE_PAGE) if self.path == "/" else (200, "ok")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(body.encode("utf-8"))
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+def test_polling_challenge_under_networkidle_reports_the_block() -> None:
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), _PollingChallengeHandler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        started = time.monotonic()
+        try:
+            with pytest.raises(FetchError) as info:
+                fetch(
+                    f"http://127.0.0.1:{server.server_address[1]}/",
+                    tier="patchright",
+                    timeout=10.0,
+                    retry=RetryPolicy(max_attempts=3),
+                    render=RenderOptions(wait_until="networkidle"),
+                )
+        finally:
+            server.shutdown()
+            thread.join()
+    elapsed = time.monotonic() - started
+
+    assert info.value.status == 403
+    assert "checking your browser" in (info.value.body_excerpt or "")
+    assert "TimeoutError" not in str(info.value)
+    assert elapsed < 10.0  # the old path spent a full timeout on each of 3 attempts
+
+
 # --- Layer F: opt-in full network capture (#182) -- CDP Network-domain log + SSE, against
 # a LOCAL fixture (not a third-party site): ok / 404 / connection-refused / an SSE stream. ---
 
