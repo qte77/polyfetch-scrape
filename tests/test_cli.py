@@ -1934,6 +1934,6 @@ def test_fetch_refuses_proxy_with_archive_fallback(monkeypatch: pytest.MonkeyPat
     result = runner.invoke(app, ["fetch", "https://x.test/post", "--archive-fallback"])
 
     assert result.exit_code == 2
-    assert "--proxy" in result.output
+    assert "POLYFETCH_PROXY" in result.output  # Rich styles "--proxy" itself in CI
     assert "s3cret" not in result.output
     assert captured == {}
