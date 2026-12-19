@@ -13,9 +13,15 @@ from polyfetch_scrape._backends import (
     httpx_backend,
     patchright_backend,
 )
+from polyfetch_scrape._backends._proxy import ProxyConfig, parse_proxy
 from polyfetch_scrape._backends._stream import check_body_size, save_body
 from polyfetch_scrape.errors import AuthRequired, BrowserCrashed, FetchError, GoneError, LegalBlock
-from polyfetch_scrape.render_options import RenderAction, RenderOptions, Screenshot
+from polyfetch_scrape.render_options import (
+    BROWSER_PROXY_FLAGS,
+    RenderAction,
+    RenderOptions,
+    Screenshot,
+)
 from polyfetch_scrape.response import Response
 from polyfetch_scrape.retry import RetryPolicy
 from polyfetch_scrape.throttle import Throttle
@@ -50,6 +56,19 @@ _BODY_ON_PATCHRIGHT_MSG = (
 _PIN_ON_PATCHRIGHT_MSG = (
     "pinned_ip/pinned_host are not supported on the patchright tier (no per-hop "
     "pinning primitive): {url}"
+)
+
+# A caller proxy (#228) never combines with something that routes or pins the
+# connection itself: the proxy would resolve the name, or one route would replace the
+# other. Fail loudly instead of silently dropping one.
+_PROXY_WITH_BLOCK_INTERNAL_MSG = (
+    "proxy= cannot be combined with block_internal: the browser already goes through "
+    "its own pinning proxy. Pass block_internal=False to use your proxy without the "
+    "internal-address guard"
+)
+_PROXY_WITH_PIN_MSG = "proxy= cannot be combined with pinned_ip/pinned_host"
+_PROXY_WITH_BROWSER_FLAG_MSG = (
+    "proxy= cannot be combined with a proxy flag in browser_args; pass the proxy once"
 )
 
 # Cheapest → most capable. The auto chain escalates left-to-right; min_tier/max_tier
@@ -94,6 +113,7 @@ def fetch(
     follow_redirects: bool = True,
     max_redirects: int = 10,
     max_bytes: int = DEFAULT_MAX_BYTES,
+    proxy: str | None = None,
 ) -> Response:
     if json is not None and content is not None:
         raise FetchError("provide either json or content, not both")
@@ -119,6 +139,7 @@ def fetch(
         raise ValueError(
             f"browser_args need the patchright tier, but the tier range ends at {hi}: {url}"
         )
+    proxy_config = _checked_proxy(proxy, render, pinned_ip)
     active = _TIER_ORDER[_tier_index(lo) : _tier_index(hi) + 1]
     # Proactive per-host spacing before the request (spaces distinct fetch() calls; internal
     # retries/tier-escalation within one call already honor Retry-After / backoff).
@@ -149,7 +170,24 @@ def fetch(
         stream_to,
         max_redirects if follow else None,
         max_bytes,
+        proxy_config,
     )
+
+
+def _checked_proxy(
+    proxy: str | None, render: RenderOptions, pinned_ip: str | None
+) -> ProxyConfig | None:
+    """Parse ``proxy`` and refuse the combinations it would silently defeat (#228)."""
+    if proxy is None:
+        return None
+    config = parse_proxy(proxy)
+    if pinned_ip is not None:
+        raise FetchError(_PROXY_WITH_PIN_MSG)
+    if render.block_internal:
+        raise FetchError(_PROXY_WITH_BLOCK_INTERNAL_MSG)
+    if any(arg.startswith(BROWSER_PROXY_FLAGS) for arg in render.browser_args):
+        raise FetchError(_PROXY_WITH_BROWSER_FLAG_MSG)
+    return config
 
 
 def _check_stream_target(stream_to: Path) -> None:
@@ -212,6 +250,7 @@ def _run_chain(
     stream_to: Path | None,
     max_redirects: int | None,
     max_bytes: int,
+    proxy: ProxyConfig | None,
 ) -> Response:
     """Walk the active tier range: escalate on FingerprintBlock; the last tier's error surfaces.
 
@@ -235,6 +274,7 @@ def _run_chain(
             pinned_host,
             stream_to,
             max_bytes,
+            proxy,
         )
 
     def run(tier: Tier) -> Response:
@@ -345,6 +385,7 @@ def _dispatch(
     pinned_host: str | None,
     stream_to: Path | None,
     max_bytes: int,
+    proxy: ProxyConfig | None,
 ) -> Response:
     """Call one backend. ``max_bytes`` caps a body held in memory, never ``stream_to``.
     Patchright is GET-only and cannot carry a request body or a pin (no per-hop pinning
@@ -362,6 +403,7 @@ def _dispatch(
             pinned_host=pinned_host,
             stream_to=stream_to,
             max_bytes=max_bytes,
+            proxy=proxy,
         )
     if tier == "curl_cffi":
         return curl_backend.attempt(
@@ -377,12 +419,15 @@ def _dispatch(
             pinned_host=pinned_host,
             stream_to=stream_to,
             max_bytes=max_bytes,
+            proxy=proxy,
         )
     if json is not None or content is not None:
         raise FetchError(_BODY_ON_PATCHRIGHT_MSG.format(url=url))
     if pinned_ip is not None:
         raise FetchError(_PIN_ON_PATCHRIGHT_MSG.format(url=url))
-    resp = patchright_backend.attempt(method, url, headers, timeout, policy, render=render)
+    resp = patchright_backend.attempt(
+        method, url, headers, timeout, policy, render=render, proxy=proxy
+    )
     if stream_to is not None:
         return _save_rendered(resp, stream_to, url)
     # The browser has already loaded the page; this caps what fetch() hands back.

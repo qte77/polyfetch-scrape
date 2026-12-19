@@ -6,6 +6,7 @@ import pytest
 import respx
 
 from polyfetch_scrape._backends import FingerprintBlock, httpx_backend
+from polyfetch_scrape._backends._proxy import parse_proxy
 from polyfetch_scrape.errors import AuthRequired, FetchError, GoneError, LegalBlock
 from polyfetch_scrape.retry import RETRY_AFTER_CAP_S, RetryPolicy
 from polyfetch_scrape.utils.http_ua import STABLE_USER_AGENT
@@ -916,3 +917,43 @@ def test_httpx_backend_429_not_retried_when_policy_excludes_it() -> None:
 
     assert type(excinfo.value) is FetchError
     assert route.call_count == 1
+
+
+def test_httpx_backend_sends_the_request_through_the_proxy(
+    monkeypatch: pytest.MonkeyPatch, forward_proxy: tuple[int, list[tuple[str, str | None]]]
+) -> None:
+    """Real loopback proxy, no mocks (#228). The autouse DNS stub also answers
+    ``127.0.0.1``, so restore the real resolver to reach the proxy at all."""
+    monkeypatch.setattr(socket, "getaddrinfo", REAL_GETADDRINFO)
+    port, seen = forward_proxy
+
+    resp = httpx_backend.attempt(
+        method="GET",
+        url="http://target.invalid/page",
+        headers=None,
+        timeout=5.0,
+        policy=RetryPolicy(max_attempts=1),
+        proxy=parse_proxy(f"http://us%40er:p%3Ass@127.0.0.1:{port}"),
+    )
+
+    assert resp.body == b"ok-from-proxy"
+    assert seen == [("GET http://target.invalid/page HTTP/1.1", "Basic dXNAZXI6cDpzcw==")]
+
+
+def test_httpx_backend_proxy_without_credentials_sends_no_proxy_auth(
+    monkeypatch: pytest.MonkeyPatch, forward_proxy: tuple[int, list[tuple[str, str | None]]]
+) -> None:
+    monkeypatch.setattr(socket, "getaddrinfo", REAL_GETADDRINFO)
+    monkeypatch.setenv("NO_PROXY", "*")
+    port, seen = forward_proxy
+
+    httpx_backend.attempt(
+        method="GET",
+        url="http://target.invalid/page",
+        headers=None,
+        timeout=5.0,
+        policy=RetryPolicy(max_attempts=1),
+        proxy=parse_proxy(f"http://127.0.0.1:{port}"),
+    )
+
+    assert seen == [("GET http://target.invalid/page HTTP/1.1", None)]  # NO_PROXY ignored

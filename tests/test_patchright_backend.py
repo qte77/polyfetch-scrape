@@ -9,6 +9,7 @@ from patchright import sync_api as pw_sync
 from patchright._impl._errors import TargetClosedError
 
 from polyfetch_scrape._backends import FingerprintBlock, patchright_backend
+from polyfetch_scrape._backends._proxy import parse_proxy
 from polyfetch_scrape.errors import AuthRequired, BrowserCrashed, FetchError, GoneError, LegalBlock
 from polyfetch_scrape.render_options import RenderAction, RenderOptions, Screenshot
 from polyfetch_scrape.retry import RETRY_AFTER_CAP_S, RetryPolicy
@@ -3187,3 +3188,50 @@ def test_patchright_backend_429_not_retried_when_policy_excludes_it(
 
     assert type(excinfo.value) is FetchError
     assert page.goto.call_count == 1
+
+
+def test_context_kwargs_caller_proxy_carries_credentials_out_of_band() -> None:
+    """#228: the server URL has no userinfo; the credentials go in their own fields."""
+    pw = MagicMock()
+    pw.devices = {}
+    custom: dict[str, Any] = {"proxy": {"server": "http://elsewhere.test:3128"}}
+
+    kwargs = patchright_backend.context_kwargs(
+        pw, RenderOptions(device=custom), proxy=parse_proxy("http://u%40x:p%3Aw@proxy.test:8080")
+    )
+
+    assert kwargs["proxy"] == {
+        "server": "http://proxy.test:8080",
+        "username": "u@x",
+        "password": "p:w",
+    }
+
+
+def test_context_kwargs_caller_proxy_without_credentials() -> None:
+    pw = MagicMock()
+    pw.devices = {}
+
+    kwargs = patchright_backend.context_kwargs(
+        pw, RenderOptions(), proxy=parse_proxy("http://proxy.test:8080")
+    )
+
+    assert kwargs["proxy"] == {"server": "http://proxy.test:8080"}
+
+
+def test_fetch_attempt_routes_the_context_through_the_caller_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page, _response = _make_pw_chain(monkeypatch)
+
+    patchright_backend.attempt(
+        method="GET",
+        url=_START,
+        headers=None,
+        timeout=5.0,
+        policy=RetryPolicy(max_attempts=1),
+        render=RenderOptions(),
+        proxy=parse_proxy("http://proxy.test:8080"),
+    )
+
+    proxy = page._test_browser.new_context.call_args.kwargs.get("proxy")
+    assert proxy == {"server": "http://proxy.test:8080"}

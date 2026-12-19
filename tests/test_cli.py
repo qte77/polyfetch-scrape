@@ -1880,3 +1880,60 @@ def test_takeover_unwritable_state_path_exits_1_without_traceback(
     assert result.exit_code == 1
     assert "denied" in result.output
     assert "saved storage state" not in result.output
+
+
+# --- --proxy / POLYFETCH_PROXY (#228) -------------------------------------------------
+
+
+def _capture_fetch(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
+    captured: dict[str, object] = {}
+
+    def fake(url: str, **kwargs: object) -> Response:
+        captured.update(kwargs)
+        return _ok(url=url)
+
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch", fake)
+    return captured
+
+
+def test_fetch_proxy_flag_reaches_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("POLYFETCH_PROXY", raising=False)
+    captured = _capture_fetch(monkeypatch)
+
+    result = runner.invoke(app, ["fetch", "https://x.test", "--proxy", "http://p.test:8080"])
+
+    assert result.exit_code == 0, result.output
+    assert captured["proxy"] == "http://p.test:8080"
+
+
+def test_fetch_proxy_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("POLYFETCH_PROXY", "http://u:pw@p.test:8080")
+    captured = _capture_fetch(monkeypatch)
+
+    result = runner.invoke(app, ["fetch", "https://x.test"])
+
+    assert result.exit_code == 0, result.output
+    assert captured["proxy"] == "http://u:pw@p.test:8080"
+
+
+def test_fetch_without_proxy_passes_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("POLYFETCH_PROXY", raising=False)
+    captured = _capture_fetch(monkeypatch)
+
+    result = runner.invoke(app, ["fetch", "https://x.test"])
+
+    assert result.exit_code == 0, result.output
+    assert captured["proxy"] is None
+
+
+def test_fetch_refuses_proxy_with_archive_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The archive request would go direct, around the proxy; refuse before any fetch."""
+    monkeypatch.setenv("POLYFETCH_PROXY", "http://u:s3cret@p.test:8080")
+    captured = _capture_fetch(monkeypatch)
+
+    result = runner.invoke(app, ["fetch", "https://x.test/post", "--archive-fallback"])
+
+    assert result.exit_code == 2
+    assert "--proxy" in result.output
+    assert "s3cret" not in result.output
+    assert captured == {}

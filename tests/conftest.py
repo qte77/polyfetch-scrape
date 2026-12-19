@@ -70,6 +70,43 @@ class _LoopbackHandler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class _ForwardProxyHandler(http.server.BaseHTTPRequestHandler):
+    """A fake forward proxy: records each request line and ``Proxy-Authorization``,
+    then answers 200 'ok-from-proxy' itself, never forwarding anything (#228)."""
+
+    seen: list[tuple[str, str | None]]
+
+    def do_GET(self) -> None:
+        self.seen.append((self.requestline, self.headers.get("Proxy-Authorization")))
+        body = b"ok-from-proxy"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args: object) -> None:
+        pass
+
+
+@pytest.fixture
+def forward_proxy() -> Iterator[tuple[int, list[tuple[str, str | None]]]]:
+    """A loopback fake forward proxy: yields its port and the ``(request line,
+    Proxy-Authorization)`` pairs it saw. Nothing leaves the host, and the target host
+    is never resolved (the client hands the absolute URL to the proxy)."""
+    seen: list[tuple[str, str | None]] = []
+    handler = type("_Handler", (_ForwardProxyHandler,), {"seen": seen})
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_address[1], seen
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+
 @pytest.fixture
 def loopback_server() -> Iterator[int]:
     """A real HTTP server bound to 127.0.0.1 on an OS-assigned port.
