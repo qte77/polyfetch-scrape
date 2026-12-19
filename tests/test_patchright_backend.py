@@ -1,6 +1,7 @@
 import re
 from pathlib import Path
 from typing import Any
+from unittest import mock
 from unittest.mock import MagicMock, PropertyMock
 
 import pytest
@@ -346,6 +347,8 @@ _NAVIGATING = (
     "Page.content: Unable to retrieve content because the page is navigating "
     "and changing the content."
 )
+# _read_content's re-read after "page is navigating": a bare wait, unlike the render waits.
+_RECOVERY_WAIT = mock.call(timeout=5000)
 
 
 def test_patchright_backend_rereads_content_after_client_side_redirect(
@@ -365,7 +368,7 @@ def test_patchright_backend_rereads_content_after_client_side_redirect(
 
     assert resp.body == b"<html>landed</html>"
     assert resp.url == "https://example.com/landed"
-    page.wait_for_load_state.assert_called_once()
+    assert page.wait_for_load_state.call_args_list.count(_RECOVERY_WAIT) == 1
 
 
 def test_patchright_backend_raises_clean_error_when_page_keeps_navigating(
@@ -403,7 +406,7 @@ def test_patchright_backend_does_not_swallow_other_content_errors(
             timeout=5.0,
             policy=RetryPolicy(max_attempts=1),
         )
-    page.wait_for_load_state.assert_not_called()
+    assert _RECOVERY_WAIT not in page.wait_for_load_state.call_args_list
 
 
 def test_patchright_backend_crash_during_navigating_recovery_retries_instead_of_wrapping(
@@ -452,7 +455,7 @@ def test_patchright_backend_non_success_status_reads_body_after_redirect(
 
     assert info.value.status == 999
     assert info.value.body_excerpt == "<html>Join LinkedIn</html>"
-    page.wait_for_load_state.assert_called_once()
+    assert page.wait_for_load_state.call_args_list.count(_RECOVERY_WAIT) == 1
 
 
 def test_patchright_backend_deletes_video_on_terminal_status(
@@ -608,7 +611,67 @@ def test_patchright_backend_uses_wait_until_from_render(monkeypatch: pytest.Monk
         render=RenderOptions(wait_until="networkidle"),
     )
 
-    page.goto.assert_called_once_with("https://example.com", wait_until="networkidle", timeout=5000)
+    page.goto.assert_called_once_with("https://example.com", wait_until="commit", timeout=5000)
+    page.wait_for_load_state.assert_any_call("networkidle", timeout=5000)
+
+
+def test_patchright_backend_challenge_403_under_networkidle_is_a_block_not_a_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A challenge page keeps polling, so it never reaches networkidle. The 403 must be seen
+    at commit and reported as a FingerprintBlock, not retried as a navigation timeout."""
+    page, response = _make_pw_chain(
+        monkeypatch,
+        response_status=403,
+        response_headers={"content-type": "text/html", "cf-mitigated": "challenge"},
+        page_content="<html>checking your browser</html>",
+    )
+
+    def goto(_url: str, *, wait_until: str, timeout: int) -> Any:
+        if wait_until == "networkidle":
+            raise pw_sync.TimeoutError("networkidle never reached")
+        return response
+
+    def wait_for_load_state(state: str = "load", **_kw: Any) -> None:
+        if state == "networkidle":
+            raise pw_sync.TimeoutError("networkidle never reached")
+
+    page.goto.side_effect = goto
+    page.wait_for_load_state.side_effect = wait_for_load_state
+
+    with pytest.raises(FingerprintBlock) as excinfo:
+        patchright_backend.attempt(
+            method="GET",
+            url="https://example.com",
+            headers=None,
+            timeout=5.0,
+            policy=RetryPolicy(max_attempts=3),
+            render=RenderOptions(wait_until="networkidle"),
+        )
+
+    assert excinfo.value.status == 403
+    assert excinfo.value.headers is not None
+    assert excinfo.value.headers.get("cf-mitigated") == "challenge"
+    assert "checking your browser" in (excinfo.value.body_excerpt or "")
+
+
+def test_patchright_backend_load_state_timeout_after_commit_is_retried(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A 200 that never settles stays a retryable timeout attempt, as a goto timeout was."""
+    page, _ = _make_pw_chain(monkeypatch)
+    page.wait_for_load_state.side_effect = pw_sync.TimeoutError("load never reached")
+
+    with pytest.raises(FetchError, match="TimeoutError"):
+        patchright_backend.attempt(
+            method="GET",
+            url="https://example.com",
+            headers=None,
+            timeout=5.0,
+            policy=RetryPolicy(max_attempts=2),
+        )
+
+    assert page.goto.call_count == 2
 
 
 def test_patchright_backend_waits_for_function(monkeypatch: pytest.MonkeyPatch) -> None:

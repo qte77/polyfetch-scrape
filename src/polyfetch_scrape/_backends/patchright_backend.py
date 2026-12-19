@@ -637,7 +637,10 @@ def _run_page(
     """
     try:
         try:
-            response = page.goto(url, wait_until=opts.wait_until, timeout=timeout_ms)
+            # Navigate to "commit" and check the status before waiting for opts.wait_until:
+            # a challenge page that keeps polling never reaches networkidle, and its 403
+            # would otherwise surface only as a navigation timeout.
+            response = page.goto(url, wait_until="commit", timeout=timeout_ms)
         except PwTimeoutError as exc:
             return _Attempt(None, None, exc)
         except PwError as exc:
@@ -649,9 +652,9 @@ def _run_page(
         status = int(response.status)
         if should_retry(status, policy) or status in _FINGERPRINT_STATUSES:
             headers_map = {str(k).lower(): str(v) for k, v in dict(response.all_headers()).items()}
-            # The navigation already completed (a response object exists) — page.content()
-            # reads the currently loaded DOM, including a challenge/error page, safely for a
-            # blocked status.
+            # The response exists; let the document parse, then page.content() reads the
+            # challenge/error page for the diagnostics.
+            _settle_for_read(page, timeout_ms)
             resp_headers, body_excerpt = bounded_diagnostics(
                 headers_map, _read_content(page, url, timeout_ms).encode("utf-8")
             )
@@ -666,12 +669,17 @@ def _run_page(
 
         raise_for_terminal_status(status, url)
         if not is_success_status(status):
+            _settle_for_read(page, timeout_ms)
             raise unsuccessful_status_error(
                 status,
                 url,
                 dict(response.all_headers()),
                 _read_content(page, url, timeout_ms).encode("utf-8"),
             )
+        try:
+            page.wait_for_load_state(opts.wait_until, timeout=timeout_ms)
+        except PwTimeoutError as exc:
+            return _Attempt(None, None, exc)
         _apply_actions(page, opts.actions, timeout_ms)
         _apply_waits(page, opts, timeout_ms)
 
@@ -709,6 +717,16 @@ def _run_page(
         if _is_crashed_target_error(exc):
             return _Attempt(None, None, exc)
         raise
+
+
+def _settle_for_read(page: Any, timeout_ms: int) -> None:
+    """Wait for an error or challenge page to parse before reading it for diagnostics.
+
+    ``goto`` returns at "commit", before the body arrives. A timeout here is ignored: the
+    status is already known, and ``_read_content`` reads whatever has loaded.
+    """
+    with contextlib.suppress(PwTimeoutError):
+        page.wait_for_load_state("domcontentloaded", timeout=timeout_ms)
 
 
 # Patchright's message when page.content() runs while a client-side redirect is replacing the
