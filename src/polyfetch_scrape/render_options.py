@@ -171,10 +171,16 @@ class RenderOptions:
         cached per host and effective port for the context's lifetime. Service workers
         are blocked.
 
-      Not covered: WebRTC (UDP, which the proxy does not carry). ``browser_args`` with a
-      proxy flag (``--proxy-server``, ``--proxy-pac-url``, ``--no-proxy-server``) raises
-      ``ValueError``, since it would replace the proxy. Composes with ``read_only``. No-op
-      on the httpx/curl_cffi tiers. Off by default.
+      - WebRTC: the proxy carries TCP only, so Chromium is launched with
+        ``--force-webrtc-ip-handling-policy=disable_non_proxied_udp``. A page's WebRTC
+        STUN request to an internal address then never leaves the browser (e2e-tested,
+        #443). The flag applies to the whole browser, which serves only this fetch or
+        session.
+
+      ``browser_args`` with a proxy flag (``--proxy-server``, ``--proxy-pac-url``,
+      ``--no-proxy-server``) or a ``--force-webrtc-ip-handling-policy`` flag raises
+      ``ValueError``, since it would replace or weaken the guard. Composes with
+      ``read_only``. No-op on the httpx/curl_cffi tiers. Off by default.
     """
 
     wait_until: WaitUntil = "domcontentloaded"
@@ -213,7 +219,18 @@ class RenderOptions:
                 "drop the proxy flag from browser_args"
             )
             raise ValueError(msg)
+        if self.block_internal and any(
+            arg.startswith(WEBRTC_POLICY_FLAG) for arg in self.browser_args
+        ):
+            msg = (
+                "block_internal sets its own WebRTC IP-handling policy; "
+                "drop that flag from browser_args"
+            )
+            raise ValueError(msg)
 
 
 # Chromium flags that would replace the block_internal pinning proxy (#355).
 BROWSER_PROXY_FLAGS = ("--proxy-server", "--proxy-pac-url", "--no-proxy-server")
+
+# block_internal keeps WebRTC off UDP the pinning proxy doesn't carry (#443).
+WEBRTC_POLICY_FLAG = "--force-webrtc-ip-handling-policy"

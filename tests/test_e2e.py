@@ -902,6 +902,57 @@ def test_block_internal_proxy_refuses_a_redirect_to_link_local_metadata(
     assert "client blocked" not in str(error)
 
 
+_GATHER_ICE = """async (stun) => {
+  const pc = new RTCPeerConnection({iceServers: [{urls: stun}]});
+  pc.createDataChannel("x");
+  await pc.setLocalDescription(await pc.createOffer());
+  await new Promise((done) => {
+    pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === "complete") done(); };
+    setTimeout(done, 6000);
+  });
+  pc.close();
+}"""
+
+
+@contextlib.contextmanager
+def _udp_listener(host: str) -> Iterator[tuple[int, list[bytes]]]:
+    """A UDP socket on ``host``; yields its port and the datagrams it received."""
+    got: list[bytes] = []
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind((host, 0))
+        sock.settimeout(0.2)
+        stop = threading.Event()
+
+        def loop() -> None:
+            while not stop.is_set():
+                with contextlib.suppress(TimeoutError):
+                    got.append(sock.recv(2048))
+
+        thread = threading.Thread(target=loop, daemon=True)
+        thread.start()
+        try:
+            yield sock.getsockname()[1], got
+        finally:
+            stop.set()
+            thread.join()
+
+
+@pytest.mark.parametrize(("block_internal", "reaches"), [(False, True), (True, False)])
+def test_block_internal_keeps_webrtc_off_an_internal_udp_host(
+    loopback_is_public: list[str], block_internal: bool, reaches: bool
+) -> None:
+    """#443: the pinning proxy carries TCP only, so a page's WebRTC STUN request to an
+    internal address went out over UDP. The unguarded run is the control: it proves the
+    page does send STUN to 127.0.0.2, so silence under block_internal means blocked."""
+    with (
+        _udp_listener("127.0.0.2") as (udp_port, datagrams),
+        _serve("127.0.0.1", None) as (port, _),
+        render_session(f"http://127.0.0.1:{port}/", block_internal=block_internal) as s,
+    ):
+        s.page.evaluate(_GATHER_ICE, f"stun:127.0.0.2:{udp_port}")
+    assert bool(datagrams) is reaches
+
+
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="DISPLAY is a Linux/X11 concept")
 def test_headed_render_session_without_display_raises_display_error(
     monkeypatch: pytest.MonkeyPatch,
