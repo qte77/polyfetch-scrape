@@ -174,8 +174,10 @@ class RenderOptions:
       - WebRTC: the proxy carries TCP only, so Chromium is launched with
         ``--force-webrtc-ip-handling-policy=disable_non_proxied_udp``. A page's WebRTC
         STUN request to an internal address then never leaves the browser (e2e-tested,
-        #443). The flag applies to the whole browser, which serves only this fetch or
-        session.
+        #443), and WebRTC gathers no ICE candidates, which a page can notice. The flag
+        applies to the whole browser, which serves only this fetch or session. Not
+        tested: WebRTC over TCP (TURN over TCP), QUIC and WebTransport; they rely on
+        Chromium sending them through the proxy or not at all.
 
       ``browser_args`` with a proxy flag (``--proxy-server``, ``--proxy-pac-url``,
       ``--no-proxy-server``) or a ``--force-webrtc-ip-handling-policy`` flag raises
