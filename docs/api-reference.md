@@ -237,8 +237,10 @@ RenderOptions(
 #     checks it with the shared SSRF guard (`_ssrf.resolve_pinned`) and connects to that exact
 #     address, so DNS rebinding and redirect hops are covered; a route guard also aborts
 #     internal http(s) URLs early. Both fail closed. Service workers are blocked. Composes
-#     with read_only. A no-op on the httpx/curl_cffi tiers. Not covered: WebRTC (UDP). A
-#     proxy flag in browser_args raises ValueError. Details: RenderOptions.block_internal.
+#     with read_only. A no-op on the httpx/curl_cffi tiers. WebRTC is kept off UDP outside
+#     the proxy via --force-webrtc-ip-handling-policy=disable_non_proxied_udp (#443). A proxy
+#     flag or that WebRTC flag in browser_args raises ValueError.
+#     Details: RenderOptions.block_internal.
 
 RenderAction(verb, selector=None, text=None, value=None, ms=None)
 # verb: "click"(selector) | "click_text"(text) | "fill"(selector,value)

@@ -113,8 +113,8 @@ class RenderSession:
 
     ``block_internal=True`` keeps the page off internal addresses (loopback, link-local,
     private, metadata IPs) through a route guard and a pinning proxy that lives as long as
-    the session (#240 b, #355); it composes with ``read_only``. Scope and the WebRTC gap:
-    ``RenderOptions.block_internal``.
+    the session (#240 b, #355), and keeps WebRTC off UDP outside that proxy (#443); it
+    composes with ``read_only``. Scope: ``RenderOptions.block_internal``.
 
     Use as a context manager::
 
