@@ -72,12 +72,29 @@ class _LoopbackHandler(http.server.BaseHTTPRequestHandler):
 
 class _ForwardProxyHandler(http.server.BaseHTTPRequestHandler):
     """A fake forward proxy: records each request line and ``Proxy-Authorization``,
-    then answers 200 'ok-from-proxy' itself, never forwarding anything (#228)."""
+    then answers 200 'ok-from-proxy' itself, never forwarding anything (#228). A
+    ``CONNECT`` (an https target) is recorded and refused with 403, so no tunnel opens.
+    With ``challenge``, a request without credentials gets 407 first, the way a real
+    proxy asks a browser for them."""
 
     seen: list[tuple[str, str | None]]
+    challenge: bool = False
+
+    def do_CONNECT(self) -> None:
+        self.seen.append((self.requestline, self.headers.get("Proxy-Authorization")))
+        self.send_response(403)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def do_GET(self) -> None:
-        self.seen.append((self.requestline, self.headers.get("Proxy-Authorization")))
+        auth = self.headers.get("Proxy-Authorization")
+        self.seen.append((self.requestline, auth))
+        if self.challenge and auth is None:
+            self.send_response(407)
+            self.send_header("Proxy-Authenticate", 'Basic realm="fake"')
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         body = b"ok-from-proxy"
         self.send_response(200)
         self.send_header("Content-Type", "text/plain")
@@ -94,8 +111,18 @@ def forward_proxy() -> Iterator[tuple[int, list[tuple[str, str | None]]]]:
     """A loopback fake forward proxy: yields its port and the ``(request line,
     Proxy-Authorization)`` pairs it saw. Nothing leaves the host, and the target host
     is never resolved (the client hands the absolute URL to the proxy)."""
+    yield from _serve_forward_proxy(challenge=False)
+
+
+@pytest.fixture
+def challenging_forward_proxy() -> Iterator[tuple[int, list[tuple[str, str | None]]]]:
+    """Like ``forward_proxy``, but a request without credentials gets 407 first."""
+    yield from _serve_forward_proxy(challenge=True)
+
+
+def _serve_forward_proxy(challenge: bool) -> Iterator[tuple[int, list[tuple[str, str | None]]]]:
     seen: list[tuple[str, str | None]] = []
-    handler = type("_Handler", (_ForwardProxyHandler,), {"seen": seen})
+    handler = type("_Handler", (_ForwardProxyHandler,), {"seen": seen, "challenge": challenge})
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

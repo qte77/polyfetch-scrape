@@ -940,6 +940,30 @@ def test_httpx_backend_sends_the_request_through_the_proxy(
     assert seen == [("GET http://target.invalid/page HTTP/1.1", "Basic dXNAZXI6cDpzcw==")]
 
 
+def test_httpx_backend_tunnels_an_https_target_through_the_proxy_not_https_proxy_env(
+    monkeypatch: pytest.MonkeyPatch, forward_proxy: tuple[int, list[tuple[str, str | None]]]
+) -> None:
+    """An https target goes through the caller's proxy as a CONNECT, credentials
+    included; an ``HTTPS_PROXY`` pointing elsewhere is ignored (#228 follow-up). The
+    fake proxy refuses the tunnel, so the fetch fails after the CONNECT is seen."""
+    monkeypatch.setattr(socket, "getaddrinfo", REAL_GETADDRINFO)
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("https_proxy", "http://127.0.0.1:9")
+    port, seen = forward_proxy
+
+    with pytest.raises(FetchError):
+        httpx_backend.attempt(
+            method="GET",
+            url="https://target.invalid/page",
+            headers=None,
+            timeout=5.0,
+            policy=RetryPolicy(max_attempts=1),
+            proxy=parse_proxy(f"http://us%40er:p%3Ass@127.0.0.1:{port}"),
+        )
+
+    assert seen == [("CONNECT target.invalid:443 HTTP/1.1", "Basic dXNAZXI6cDpzcw==")]
+
+
 def test_httpx_backend_proxy_without_credentials_sends_no_proxy_auth(
     monkeypatch: pytest.MonkeyPatch, forward_proxy: tuple[int, list[tuple[str, str | None]]]
 ) -> None:
