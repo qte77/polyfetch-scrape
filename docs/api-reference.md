@@ -64,7 +64,7 @@ A `Location` that can't be parsed (a broken IPv6 host, a port out of range) rais
 - `RenderOptions(block_internal=True)`: the browser already goes through its own pinning proxy. Pass `block_internal=False` to use your proxy without that guard;
 - a proxy flag in `RenderOptions.browser_args` (`--proxy-server`, `--proxy-pac-url`, `--no-proxy-server`): pass the proxy once.
 
-On the patchright tier, Chromium sends the credentials only after the proxy answers `407`, as browsers do. `--proxy-bypass-list` in `browser_args` is not refused: it does not route around the proxy (e2e-tested on one Chromium build). WebRTC is not yet kept off UDP outside the proxy, so a page may learn your real IP; this is untested ([#451](https://github.com/qte77/polyfetch-scrape/issues/451)).
+On the patchright tier, Chromium sent the credentials only after the proxy answered `407`. `--proxy-bypass-list=*` in `browser_args` is not refused: it did not route an `http://` target around the proxy. Both were e2e-tested on one Chromium build; other bypass rules and `https://` targets were not. WebRTC is not yet kept off UDP outside the proxy, so a page may learn your real IP; this is untested ([#451](https://github.com/qte77/polyfetch-scrape/issues/451)).
 
 `render_session()` takes no proxy.
 
