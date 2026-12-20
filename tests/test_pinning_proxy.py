@@ -244,6 +244,16 @@ def test_block_internal_refuses_a_user_proxy_flag(arg: str) -> None:
         RenderOptions(block_internal=True, browser_args=(arg,))
 
 
+def test_block_internal_refuses_a_user_webrtc_policy_flag() -> None:
+    """#443: block_internal sets its own WebRTC IP-handling policy; a second one in
+    ``browser_args`` could weaken it, so it is refused like a proxy flag."""
+    with pytest.raises(ValueError, match="block_internal"):
+        RenderOptions(
+            block_internal=True,
+            browser_args=("--force-webrtc-ip-handling-policy=default",),
+        )
+
+
 def test_user_proxy_flag_is_fine_without_block_internal() -> None:
     opts = RenderOptions(browser_args=("--proxy-server=http://p:3128",))
     assert opts.browser_args == ("--proxy-server=http://p:3128",)

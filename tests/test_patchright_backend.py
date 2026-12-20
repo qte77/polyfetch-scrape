@@ -2678,6 +2678,29 @@ def test_patchright_backend_relaunch_keeps_browser_args(
         assert call.kwargs == {"headless": True, "args": ["--lang=de"]}
 
 
+def test_launch_chromium_block_internal_turns_off_unproxied_webrtc_udp() -> None:
+    """#443: the pinning proxy carries TCP only, so block_internal also launches Chromium
+    with WebRTC kept off non-proxied UDP. User flags come first and are kept."""
+    pw = MagicMock()
+
+    patchright_backend.launch_chromium(
+        pw, RenderOptions(block_internal=True, browser_args=("--lang=de",))
+    )
+
+    pw.chromium.launch.assert_called_once_with(
+        headless=True,
+        args=["--lang=de", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
+    )
+
+
+def test_launch_chromium_without_block_internal_adds_no_webrtc_flag() -> None:
+    pw = MagicMock()
+
+    patchright_backend.launch_chromium(pw, RenderOptions())
+
+    pw.chromium.launch.assert_called_once_with(headless=True)
+
+
 # --------------------------------------------------------------------------- #
 # read_only guard (#311): no writes, no top-level navigation off the start page
 # --------------------------------------------------------------------------- #

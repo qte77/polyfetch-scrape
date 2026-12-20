@@ -20,8 +20,8 @@ redirect hops included, is pinned to a verified external address or refused. An 
 seed gets no guard.
 
 Still open: the ``httpx`` and ``curl_cffi`` tiers stay unpinned (DNS rebinding, and a
-redirect is checked only post-hoc via ``check_redirect``); on the browser tier, WebRTC (see
-``RenderOptions.block_internal``). See ``utils/_ssrf.py`` for the guard this module also
+redirect is checked only post-hoc via ``check_redirect``). The browser tier's scope is in
+``RenderOptions.block_internal``. See ``utils/_ssrf.py`` for the guard this module also
 uses directly.
 """
 

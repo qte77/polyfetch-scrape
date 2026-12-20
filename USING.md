@@ -381,7 +381,7 @@ Use your own account and check the vendor's terms before you rely on it. No host
   intentional and supported. Only a URL the tool *derives* from that seed (a probed
   path, a redirect target) is checked, and only when the seed itself is external — an
   internal seed means you already trust everything reachable from it. Plain `fetch()`
-  is **not** guarded at all. The one opt-in exception is the browser tier: `RenderOptions(block_internal=True)` / `render_session(..., block_internal=True)` (the `easter-hunt` contrib sets it for an external seed) keeps the browser off internal addresses through a local pinning proxy plus a route guard (#240 b, #355; WebRTC is not covered, details in `RenderOptions.block_internal`), while `easter-hunt`'s httpx/curl_cffi tiers stay unpinned. Full guard description (the allowlist classification,
+  is **not** guarded at all. The one opt-in exception is the browser tier: `RenderOptions(block_internal=True)` / `render_session(..., block_internal=True)` (the `easter-hunt` contrib sets it for an external seed) keeps the browser off internal addresses through a local pinning proxy plus a route guard (#240 b, #355; WebRTC is kept off UDP outside that proxy, #443; details in `RenderOptions.block_internal`), while `easter-hunt`'s httpx/curl_cffi tiers stay unpinned. Full guard description (the allowlist classification,
   fail-open resolver behaviour, the preventive-vs-post-hoc redirect check per tier):
   [architecture.md](docs/architecture.md)'s `utils/_ssrf.py` row.
 

@@ -30,7 +30,7 @@ from polyfetch_scrape._backends._pinning_proxy import PinningProxy
 from polyfetch_scrape._backends._proxy import ProxyConfig
 from polyfetch_scrape._platform import ensure_browser_tier_supported
 from polyfetch_scrape.errors import BrowserCrashed, FetchError
-from polyfetch_scrape.render_options import RenderAction, RenderOptions
+from polyfetch_scrape.render_options import WEBRTC_POLICY_FLAG, RenderAction, RenderOptions
 from polyfetch_scrape.response import Response
 from polyfetch_scrape.retry import RetryPolicy, next_delay, parse_retry_after, should_retry
 
@@ -159,9 +159,18 @@ def is_no_display_error(exc: BaseException) -> bool:
 
 
 def _launch_kwargs(opts: RenderOptions) -> dict[str, Any]:
-    """``chromium.launch`` keywords; ``args`` only when flags were given (#333)."""
-    if opts.browser_args:
-        return {"headless": opts.headless, "args": list(opts.browser_args)}
+    """``chromium.launch`` keywords; ``args`` only when there are flags (#333).
+
+    ``block_internal`` adds a WebRTC policy that keeps WebRTC off UDP outside the proxy:
+    the pinning proxy carries TCP only, so a page could otherwise reach an internal host
+    over UDP, e.g. with a STUN request (#443, e2e-tested). The flag is browser-wide; each
+    launch serves one fetch or one session, so it never spills onto unguarded contexts.
+    """
+    args = list(opts.browser_args)
+    if opts.block_internal:
+        args.append(f"{WEBRTC_POLICY_FLAG}=disable_non_proxied_udp")
+    if args:
+        return {"headless": opts.headless, "args": args}
     return {"headless": opts.headless}
 
 

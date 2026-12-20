@@ -13,11 +13,13 @@ preconnects and requests a user route handler continues, per Chromium's proxy do
 Patchright adds ``<-loopback>`` to the bypass list, which removes Chromium's implicit
 loopback and link-local bypass rules (the 169.254.169.254 e2e test checks this).
 
-Still open: WebRTC (UDP, which SOCKS5 CONNECT does not carry); and the listener has
-no authentication, so any local process can use it while it runs, but it only binds
-to loopback and only reaches addresses that pass the guard. ``browser_args`` is
-trusted, which is why ``RenderOptions`` refuses a user proxy flag with
-``block_internal``.
+SOCKS5 CONNECT carries no UDP, so the backend also launches Chromium with WebRTC kept
+off UDP outside the proxy (#443; see ``_launch_kwargs`` in ``patchright_backend``).
+
+Still open: the listener has no authentication, so any local process can use it while
+it runs, but it only binds to loopback and only reaches addresses that pass the guard.
+``browser_args`` is trusted, which is why ``RenderOptions`` refuses a user proxy flag
+or WebRTC policy flag with ``block_internal``.
 """
 
 import contextlib

@@ -469,7 +469,7 @@ with render_session(url, read_only=True, block_internal=True) as s:
 ```
 
 The browser's connections also go through a local pinning proxy (#355), so DNS rebinding
-and redirect hops are covered; WebRTC is not. Your own `s.page.route(...)` handler runs
+and redirect hops are covered, and WebRTC is kept off UDP outside that proxy (#443). Your own `s.page.route(...)` handler runs
 before the context routes, so if it calls `continue_()` it skips both route guards (the
 proxy still applies): call `fallback()` instead. Scope: [`docs/api-reference.md`](api-reference.md)
 (`block_internal`).

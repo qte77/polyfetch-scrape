@@ -1,8 +1,7 @@
 # Plan 014: One caller-supplied proxy on every tier (#228), plus a networkidle challenge fix (#446)
 
-**Status, 2026-12-19:** Part A merged as #447 (closes #446). Part B is built on
-`feat/proxy-228`, with unit tests and `make validate` green. Open: `make test_e2e`, the tier-3
-review, the PR, and closing #228.
+**Status, 2026-12-19: done.** Part A merged as #447 (closes #446). Part B merged as #448
+(closes #228). Both shipped in 0.17.0. Part C (memory hook) was dropped.
 
 **Owner decisions, 2026-12-19:**
 
