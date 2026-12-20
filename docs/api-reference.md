@@ -64,6 +64,8 @@ A `Location` that can't be parsed (a broken IPv6 host, a port out of range) rais
 - `RenderOptions(block_internal=True)`: the browser already goes through its own pinning proxy. Pass `block_internal=False` to use your proxy without that guard;
 - a proxy flag in `RenderOptions.browser_args` (`--proxy-server`, `--proxy-pac-url`, `--no-proxy-server`): pass the proxy once.
 
+On the patchright tier, Chromium sends the credentials only after the proxy answers `407`, as browsers do. `--proxy-bypass-list` in `browser_args` is not refused: it does not route around the proxy (e2e-tested on one Chromium build). WebRTC is not yet kept off UDP outside the proxy, so a page may learn your real IP; this is untested ([#451](https://github.com/qte77/polyfetch-scrape/issues/451)).
+
 `render_session()` takes no proxy.
 
 **`pinned_ip`/`pinned_host` are opt-in, never a default** (#240): plain `fetch(url)` is unguarded, unchanged. They connect to the externally-verified `pinned_ip` while keeping SNI, the `Host` header, and `Response.url` on `pinned_host` — supported on the httpx and curl_cffi tiers only; passing either without the other, or either with `tier="patchright"` (or a tier range resolving to it), raises `FetchError`. `polyfetch_scrape.utils._ssrf.guarded_fetch` (internal) is the caller that computes and threads these per hop — see `docs/architecture.md`'s `utils/_ssrf.py` entry.
