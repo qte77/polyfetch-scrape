@@ -953,6 +953,55 @@ def test_block_internal_keeps_webrtc_off_an_internal_udp_host(
     assert bool(datagrams) is reaches
 
 
+_PROXIED_GET = "GET http://target.invalid/page HTTP/1.1"
+
+
+def test_patchright_sends_the_page_and_credentials_through_the_caller_proxy(
+    challenging_forward_proxy: tuple[int, list[tuple[str, str | None]]],
+) -> None:
+    """#228 follow-up: real Chromium, not a mock. ``target.invalid`` cannot resolve, so the
+    page can only come from the proxy. Chromium sends the credentials only after the
+    proxy's 407, as browsers do."""
+    from polyfetch_scrape._backends import patchright_backend
+    from polyfetch_scrape._backends._proxy import parse_proxy
+
+    port, seen = challenging_forward_proxy
+    resp = patchright_backend.attempt(
+        method="GET",
+        url="http://target.invalid/page",
+        headers=None,
+        timeout=30.0,
+        policy=RetryPolicy(max_attempts=1),
+        render=RenderOptions(),
+        proxy=parse_proxy(f"http://us%40er:p%3Ass@127.0.0.1:{port}"),
+    )
+    assert b"ok-from-proxy" in resp.body
+    assert seen == [(_PROXIED_GET, None), (_PROXIED_GET, "Basic dXNAZXI6cDpzcw==")]
+
+
+def test_proxy_bypass_list_in_browser_args_does_not_skip_the_caller_proxy(
+    forward_proxy: tuple[int, list[tuple[str, str | None]]],
+) -> None:
+    """#228 follow-up: why ``--proxy-bypass-list`` is not refused with a proxy. A bypass
+    would send the request direct, where ``target.invalid`` fails to resolve; instead the
+    context-level proxy still gets it. Checked on one Chromium build: rerun on a bump."""
+    from polyfetch_scrape._backends import patchright_backend
+    from polyfetch_scrape._backends._proxy import parse_proxy
+
+    port, seen = forward_proxy
+    resp = patchright_backend.attempt(
+        method="GET",
+        url="http://target.invalid/page",
+        headers=None,
+        timeout=30.0,
+        policy=RetryPolicy(max_attempts=1),
+        render=RenderOptions(browser_args=("--proxy-bypass-list=*",)),
+        proxy=parse_proxy(f"http://127.0.0.1:{port}"),
+    )
+    assert b"ok-from-proxy" in resp.body
+    assert seen == [(_PROXIED_GET, None)]
+
+
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="DISPLAY is a Linux/X11 concept")
 def test_headed_render_session_without_display_raises_display_error(
     monkeypatch: pytest.MonkeyPatch,
