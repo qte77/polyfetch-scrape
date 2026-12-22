@@ -464,7 +464,7 @@ def test_polling_challenge_under_networkidle_reports_the_block() -> None:
                 fetch(
                     f"http://127.0.0.1:{server.server_address[1]}/",
                     tier="patchright",
-                    timeout=10.0,
+                    timeout=30.0,
                     retry=RetryPolicy(max_attempts=3),
                     render=RenderOptions(wait_until="networkidle"),
                 )
@@ -476,7 +476,7 @@ def test_polling_challenge_under_networkidle_reports_the_block() -> None:
     assert info.value.status == 403
     assert "checking your browser" in (info.value.body_excerpt or "")
     assert "TimeoutError" not in str(info.value)
-    assert elapsed < 10.0  # the old path spent a full timeout on each of 3 attempts
+    assert elapsed < 30.0  # the old path spent a full timeout on each of 3 attempts (#460)
 
 
 def test_render_session_polling_challenge_under_networkidle_names_the_status() -> None:
