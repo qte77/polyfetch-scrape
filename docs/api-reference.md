@@ -288,8 +288,11 @@ with render_session(url, *, wait_until="domcontentloaded", timeout=30.0,
 #   first; s.video_path / s.har_path are set once the context closes, when requested.
 # a headed launch (headless=False) with no display raises a FetchError saying so (use
 #   `xvfb-run -a`, or a display a person can see) — not the doctor hint (#59);
-# a navigation timeout raises FetchError; so does a storage_state path that doesn't exist,
-#   can't be read, or isn't valid JSON — checked before the browser even launches.
+# a navigation timeout raises FetchError; navigation waits for the response, then for
+#   wait_until, each step with the full timeout. If that wait times out after a 4xx/5xx
+#   response (e.g. a polling challenge under networkidle), the FetchError names the status
+#   and sets .status (#453). A storage_state path that doesn't exist, can't be read, or
+#   isn't valid JSON raises FetchError too — checked before the browser even launches.
 ```
 
 `device`/`viewport`/`color_scheme`/`user_agent`/`locale`/`record_video_dir`/`record_video_size`/`record_har_path`/`record_har_mode`/`record_har_content`/`headless`/`storage_state`/`cookies`/`extra_http_headers`/`capture_network`/`read_only`/`block_internal` mirror the same-named `RenderOptions` fields above — set at launch/`new_context()` time, same emulation/video/HAR/launch/session/capture semantics. `browser_args` isn't a session keyword yet: a session launches Chromium without extra flags. `viewport` and `record_video_size` are plain `(width, height)` pixel tuples (e.g. `(1280, 720)`), **not** a `RenderOptions`/dict — passing an `options=` kwarg raises `TypeError`. `submit()` presses Enter on the focused element. **Caveat:** `s.console_errors` / `s.network_failures` / `s.network_log` reflect only *this* process's network — same runner-network caveat as `Response` below. **Security:** a HAR records every request/response header, including `Cookie` and `Authorization` — treat `s.har_path`'s file as a credentials-bearing artifact once an authenticated session is in play. A `storage_state` file (passed in, or written by `save_storage_state`) holds the same kind of live session credentials — handle it identically. `s.network_log` never records bodies or header values, so there is nothing to redact there.
