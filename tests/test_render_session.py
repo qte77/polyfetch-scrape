@@ -75,9 +75,93 @@ def test_enter_navigates_and_exposes_page(monkeypatch: pytest.MonkeyPatch) -> No
     with render_session("https://example.com", wait_until="networkidle") as s:
         assert s.page is page
 
-    page.goto.assert_called_once_with(
-        "https://example.com", wait_until="networkidle", timeout=30000
-    )
+    # #453: navigate to "commit" first, then wait for the requested load state
+    page.goto.assert_called_once_with("https://example.com", wait_until="commit", timeout=30000)
+    page.wait_for_load_state.assert_called_once_with("networkidle", timeout=30000)
+
+
+def _response(status: int) -> MagicMock:
+    response = MagicMock(spec=pw_sync.Response)
+    response.status = status
+    return response
+
+
+def test_load_state_timeout_after_an_error_status_names_the_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#453: a polling challenge page answers 403 and never goes idle; the timeout says so."""
+    page, context, browser, pw = _make_session_chain(monkeypatch)
+    page.goto.return_value = _response(403)
+    page.wait_for_load_state.side_effect = pw_sync.TimeoutError("load state timeout")
+
+    with (
+        pytest.raises(FetchError, match="HTTP 403") as excinfo,
+        render_session("https://example.com", wait_until="networkidle"),
+    ):
+        pass
+
+    assert excinfo.value.status == 403
+    assert isinstance(excinfo.value.__cause__, pw_sync.TimeoutError)
+    context.close.assert_called_once()
+    browser.close.assert_called_once()
+    pw.stop.assert_called_once()
+
+
+@pytest.mark.parametrize("status", [400, 500])
+def test_load_state_timeout_names_any_error_status(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    page, *_ = _make_session_chain(monkeypatch)
+    page.goto.return_value = _response(status)
+    page.wait_for_load_state.side_effect = pw_sync.TimeoutError("load state timeout")
+
+    with pytest.raises(FetchError, match=f"HTTP {status}"), render_session("https://example.com"):
+        pass
+
+
+def test_load_state_other_pwerror_propagates_raw_and_tears_down(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A non-timeout error from the load-state wait (e.g. a closed target) escapes as-is."""
+    page, context, browser, pw = _make_session_chain(monkeypatch)
+    page.goto.return_value = _response(403)
+    page.wait_for_load_state.side_effect = pw_sync.Error("Target page has been closed")
+
+    with pytest.raises(pw_sync.Error, match="closed"), render_session("https://example.com"):
+        pass
+
+    context.close.assert_called_once()
+    browser.close.assert_called_once()
+    pw.stop.assert_called_once()
+
+
+@pytest.mark.parametrize("status", [200, 399, None])
+def test_load_state_timeout_after_a_success_status_stays_a_plain_timeout(
+    monkeypatch: pytest.MonkeyPatch, status: int | None
+) -> None:
+    page, *_ = _make_session_chain(monkeypatch)
+    page.goto.return_value = None if status is None else _response(status)
+    page.wait_for_load_state.side_effect = pw_sync.TimeoutError("load state timeout")
+
+    with (
+        pytest.raises(FetchError, match="navigation timed out") as excinfo,
+        render_session("https://example.com", wait_until="networkidle"),
+    ):
+        pass
+
+    assert "HTTP" not in str(excinfo.value)
+    assert excinfo.value.status is None
+
+
+def test_an_error_status_that_loads_still_opens_the_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#453 changes only the timeout message: a 404 page that loads is still scriptable."""
+    page, *_ = _make_session_chain(monkeypatch)
+    page.goto.return_value = _response(404)
+
+    with render_session("https://example.com") as s:
+        assert s.page is page
 
 
 def test_methods_map_to_page_calls(monkeypatch: pytest.MonkeyPatch) -> None:

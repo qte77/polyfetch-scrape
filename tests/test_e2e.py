@@ -479,6 +479,28 @@ def test_polling_challenge_under_networkidle_reports_the_block() -> None:
     assert elapsed < 10.0  # the old path spent a full timeout on each of 3 attempts
 
 
+def test_render_session_polling_challenge_under_networkidle_names_the_status() -> None:
+    """#453: the session's networkidle timeout on that page names the 403."""
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), _PollingChallengeHandler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with (
+                pytest.raises(FetchError, match="HTTP 403") as info,
+                render_session(
+                    f"http://127.0.0.1:{server.server_address[1]}/",
+                    wait_until="networkidle",
+                    timeout=10.0,  # also bounds the first navigation, which must commit
+                ),
+            ):
+                pass
+        finally:
+            server.shutdown()
+            thread.join()
+
+    assert info.value.status == 403
+
+
 # --- Layer F: opt-in full network capture (#182) -- CDP Network-domain log + SSE, against
 # a LOCAL fixture (not a third-party site): ok / 404 / connection-refused / an SSE stream. ---
 

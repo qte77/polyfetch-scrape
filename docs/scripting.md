@@ -435,6 +435,11 @@ On an exception inside the `with` block, `render_session` captures an `"exceptio
 screenshot into `s.screenshots` before teardown — useful for post-mortem debugging a
 failed walk without adding your own try/except.
 
+If the page answers 4xx/5xx and never reaches `wait_until` (a challenge page that keeps
+polling never goes `networkidle`), opening the session raises a `FetchError` that names
+the status and sets `.status`, not a bare timeout ([#453](https://github.com/qte77/polyfetch-scrape/issues/453)).
+An error page that does load opens the session as usual.
+
 ## Read-only survey of an untrusted page
 
 To survey a page's design (hover controls, scroll, open menus and tabs) without
