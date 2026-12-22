@@ -854,6 +854,18 @@ def test_fetch_refuses_proxy_with_a_browser_proxy_flag(flag: str) -> None:
         )
 
 
+def test_fetch_refuses_proxy_with_a_webrtc_policy_flag() -> None:
+    """#451: proxy= sets its own WebRTC policy; a second one would decide which wins."""
+    with pytest.raises(FetchError, match="WebRTC"):
+        fetch(
+            "https://example.com",
+            proxy="http://proxy.test:8080",
+            render=RenderOptions(
+                browser_args=("--force-webrtc-ip-handling-policy=default_public_interface_only",)
+            ),
+        )
+
+
 def test_fetch_proxy_error_never_echoes_the_password() -> None:
     with pytest.raises(FetchError) as excinfo:
         fetch(

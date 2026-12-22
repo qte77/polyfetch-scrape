@@ -1002,6 +1002,63 @@ def test_proxy_bypass_list_in_browser_args_does_not_skip_the_caller_proxy(
     assert seen == [(_PROXIED_GET, None)]
 
 
+@contextlib.contextmanager
+def _serve_html(html: str) -> Iterator[int]:
+    """A loopback server answering every GET with ``html``; yields its port. A proxied
+    request is a GET too, so it serves as a page host or as a fake forward proxy."""
+    body = html.encode()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server.server_address[1]
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@pytest.mark.parametrize(("proxied", "reaches"), [(False, True), (True, False)])
+def test_caller_proxy_keeps_webrtc_off_unproxied_udp(proxied: bool, reaches: bool) -> None:
+    """#451: a proxy carries TCP only, so a page's WebRTC STUN request could go out over
+    UDP from the real address. The direct run is the control: it proves the page does send
+    STUN, so silence through the proxy means blocked. ``target.invalid`` cannot resolve, so
+    the proxied page can only come from the proxy. Without the flag the proxied run did
+    reach the listener (checked on Chromium 156), so the flag is what silences it."""
+    from polyfetch_scrape._backends import patchright_backend
+    from polyfetch_scrape._backends._proxy import parse_proxy
+
+    with _udp_listener("127.0.0.2") as (udp_port, datagrams):
+        html = (
+            f"<script>({_GATHER_ICE})('stun:127.0.0.2:{udp_port}').then(() =>"
+            " document.body.append(Object.assign(document.createElement('p'),"
+            " {id: 'done', textContent: 'done'})))"
+            "</script>"
+        )
+        with _serve_html(html) as port:
+            patchright_backend.attempt(
+                method="GET",
+                url="http://target.invalid/" if proxied else f"http://127.0.0.1:{port}/",
+                headers=None,
+                timeout=30.0,
+                policy=RetryPolicy(max_attempts=1),
+                render=RenderOptions(wait_for_selector="#done"),
+                proxy=parse_proxy(f"http://127.0.0.1:{port}") if proxied else None,
+            )
+    assert bool(datagrams) is reaches
+
+
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="DISPLAY is a Linux/X11 concept")
 def test_headed_render_session_without_display_raises_display_error(
     monkeypatch: pytest.MonkeyPatch,

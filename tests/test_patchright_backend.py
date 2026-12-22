@@ -2678,6 +2678,38 @@ def test_patchright_backend_relaunch_keeps_browser_args(
         assert call.kwargs == {"headless": True, "args": ["--lang=de"]}
 
 
+def test_caller_proxy_keeps_webrtc_off_unproxied_udp_across_a_relaunch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#451: a proxy carries TCP only, so WebRTC must stay off UDP outside it, also in
+    the browser relaunched after a crash."""
+    response_ok = MagicMock(spec=pw_sync.Response)
+    response_ok.status = 200
+    response_ok.all_headers.return_value = {"content-type": "text/html"}
+    page, _ = _make_pw_chain(
+        monkeypatch,
+        goto_side_effect=[pw_sync.Error("Page.goto: Target crashed"), response_ok],
+    )
+    page._test_browser.is_connected.return_value = False
+
+    patchright_backend.attempt(
+        method="GET",
+        url="https://example.com",
+        headers=None,
+        timeout=5.0,
+        policy=RetryPolicy(max_attempts=2),
+        render=RenderOptions(browser_args=("--lang=de",)),
+        proxy=parse_proxy("http://proxy.test:8080"),
+    )
+
+    assert page._test_chromium.launch.call_count == 2
+    for call in page._test_chromium.launch.call_args_list:
+        assert call.kwargs == {
+            "headless": True,
+            "args": ["--lang=de", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
+        }
+
+
 def test_launch_chromium_block_internal_turns_off_unproxied_webrtc_udp() -> None:
     """#443: the pinning proxy carries TCP only, so block_internal also launches Chromium
     with WebRTC kept off non-proxied UDP. User flags come first and are kept."""

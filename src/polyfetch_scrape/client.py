@@ -18,6 +18,7 @@ from polyfetch_scrape._backends._stream import check_body_size, save_body
 from polyfetch_scrape.errors import AuthRequired, BrowserCrashed, FetchError, GoneError, LegalBlock
 from polyfetch_scrape.render_options import (
     BROWSER_PROXY_FLAGS,
+    WEBRTC_POLICY_FLAG,
     RenderAction,
     RenderOptions,
     Screenshot,
@@ -69,6 +70,9 @@ _PROXY_WITH_BLOCK_INTERNAL_MSG = (
 _PROXY_WITH_PIN_MSG = "proxy= cannot be combined with pinned_ip/pinned_host"
 _PROXY_WITH_BROWSER_FLAG_MSG = (
     "proxy= cannot be combined with a proxy flag in browser_args; pass the proxy once"
+)
+_PROXY_WITH_WEBRTC_FLAG_MSG = (
+    "proxy= sets its own WebRTC IP-handling policy; drop that flag from browser_args"
 )
 
 # Cheapest → most capable. The auto chain escalates left-to-right; min_tier/max_tier
@@ -187,6 +191,8 @@ def _checked_proxy(
         raise FetchError(_PROXY_WITH_BLOCK_INTERNAL_MSG)
     if any(arg.startswith(BROWSER_PROXY_FLAGS) for arg in render.browser_args):
         raise FetchError(_PROXY_WITH_BROWSER_FLAG_MSG)
+    if any(arg.startswith(WEBRTC_POLICY_FLAG) for arg in render.browser_args):
+        raise FetchError(_PROXY_WITH_WEBRTC_FLAG_MSG)
     return config
 
 

@@ -76,7 +76,8 @@ def attempt(
 
     with sync_playwright() as pw, proxy_for(opts) as proxy_server:
         ctx_kwargs = context_kwargs(pw, opts, proxy_server, proxy=proxy)
-        browser = launch_chromium(pw, opts)
+        proxied = proxy is not None
+        browser = launch_chromium(pw, opts, proxied=proxied)
         try:
             for attempt_idx in range(policy.max_attempts):
                 last = _run_attempt_tolerating_disconnect(
@@ -87,7 +88,7 @@ def attempt(
                 if last.soft_block:
                     break  # deterministic, not transient — retrying won't un-empty the body
                 if attempt_idx + 1 < policy.max_attempts:
-                    browser = _relaunch_if_disconnected(pw, browser, opts)
+                    browser = _relaunch_if_disconnected(pw, browser, opts, proxied=proxied)
                     time.sleep(next_delay(last.retry_after, policy, attempt_idx))
         finally:
             browser.close()
@@ -117,7 +118,7 @@ def attempt(
     raise FetchError(msg, **diag) from last.error
 
 
-def launch_chromium(pw: Any, opts: RenderOptions) -> Any:
+def launch_chromium(pw: Any, opts: RenderOptions, *, proxied: bool = False) -> Any:
     """Launch Chromium; a launch failure becomes a ``FetchError`` (#312). Shared with
     ``render_session``.
 
@@ -128,7 +129,7 @@ def launch_chromium(pw: Any, opts: RenderOptions) -> Any:
     message also names a memory or address-space limit as the other likely cause (#183).
     """
     try:
-        return pw.chromium.launch(**_launch_kwargs(opts))
+        return pw.chromium.launch(**_launch_kwargs(opts, proxied=proxied))
     except PwError as exc:
         if is_no_display_error(exc):
             raise FetchError(_NO_DISPLAY_MSG) from exc
@@ -158,16 +159,18 @@ def is_no_display_error(exc: BaseException) -> bool:
     return "XServer" in text or "Missing X server" in text
 
 
-def _launch_kwargs(opts: RenderOptions) -> dict[str, Any]:
+def _launch_kwargs(opts: RenderOptions, *, proxied: bool = False) -> dict[str, Any]:
     """``chromium.launch`` keywords; ``args`` only when there are flags (#333).
 
-    ``block_internal`` adds a WebRTC policy that keeps WebRTC off UDP outside the proxy:
-    the pinning proxy carries TCP only, so a page could otherwise reach an internal host
-    over UDP, e.g. with a STUN request (#443, e2e-tested). The flag is browser-wide; each
-    launch serves one fetch or one session, so it never spills onto unguarded contexts.
+    ``block_internal`` and a caller proxy (``proxied``) add a WebRTC policy that keeps
+    WebRTC off UDP outside the proxy. A proxy carries TCP only, so a page could otherwise
+    reach an internal host over UDP, e.g. with a STUN request (#443), or send UDP from
+    the real address past the caller's proxy (#451); both e2e-tested. The flag is
+    browser-wide; each launch serves one fetch or one session, so it never spills onto
+    other contexts.
     """
     args = list(opts.browser_args)
-    if opts.block_internal:
+    if opts.block_internal or proxied:
         args.append(f"{WEBRTC_POLICY_FLAG}=disable_non_proxied_udp")
     if args:
         return {"headless": opts.headless, "args": args}
@@ -201,7 +204,9 @@ def _run_attempt_tolerating_disconnect(
         return _Attempt(None, None, exc, browser_disconnected=True)
 
 
-def _relaunch_if_disconnected(pw: Any, browser: Any, opts: RenderOptions) -> Any:
+def _relaunch_if_disconnected(
+    pw: Any, browser: Any, opts: RenderOptions, *, proxied: bool = False
+) -> Any:
     """Relaunch the browser only when it's no longer connected (#183).
 
     A crashed render target takes just ONE page/context down; the browser process usually
@@ -215,7 +220,7 @@ def _relaunch_if_disconnected(pw: Any, browser: Any, opts: RenderOptions) -> Any
     with contextlib.suppress(PwError):  # best-effort; it's already disconnected
         browser.close()
     try:
-        return pw.chromium.launch(**_launch_kwargs(opts))
+        return pw.chromium.launch(**_launch_kwargs(opts, proxied=proxied))
     except PwError as exc:
         raise BrowserCrashed(
             f"patchright: failed to relaunch the browser after a crash: {exc}"
