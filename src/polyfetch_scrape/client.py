@@ -22,6 +22,7 @@ from polyfetch_scrape.render_options import (
     RenderAction,
     RenderOptions,
     Screenshot,
+    has_browser_flag,
 )
 from polyfetch_scrape.response import Response
 from polyfetch_scrape.retry import RetryPolicy
@@ -189,9 +190,9 @@ def _checked_proxy(
         raise FetchError(_PROXY_WITH_PIN_MSG)
     if render.block_internal:
         raise FetchError(_PROXY_WITH_BLOCK_INTERNAL_MSG)
-    if any(arg.startswith(BROWSER_PROXY_FLAGS) for arg in render.browser_args):
+    if has_browser_flag(render.browser_args, BROWSER_PROXY_FLAGS):
         raise FetchError(_PROXY_WITH_BROWSER_FLAG_MSG)
-    if any(arg.startswith(WEBRTC_POLICY_FLAG) for arg in render.browser_args):
+    if has_browser_flag(render.browser_args, (WEBRTC_POLICY_FLAG,)):
         raise FetchError(_PROXY_WITH_WEBRTC_FLAG_MSG)
     return config
 

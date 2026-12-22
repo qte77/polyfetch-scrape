@@ -7,7 +7,7 @@ import respx
 
 from polyfetch_scrape._backends import FingerprintBlock
 from polyfetch_scrape._backends._proxy import parse_proxy
-from polyfetch_scrape.client import FetchError, fetch
+from polyfetch_scrape.client import FetchError, _checked_proxy, fetch
 from polyfetch_scrape.errors import GoneError, LegalBlock
 from polyfetch_scrape.render_options import RenderOptions
 from polyfetch_scrape.response import Response
@@ -843,7 +843,17 @@ def test_fetch_refuses_proxy_with_a_pin() -> None:
 
 
 @pytest.mark.parametrize(
-    "flag", ["--proxy-server=http://other.test:3128", "--proxy-pac-url=x", "--no-proxy-server"]
+    "flag",
+    [
+        "--proxy-server=http://other.test:3128",
+        "--proxy-pac-url=x",
+        "--no-proxy-server",
+        # Chromium accepts a single dash too (#452)
+        "-proxy-server=http://other.test:3128",
+        "-proxy-pac-url=x",
+        "-no-proxy-server",
+        " --proxy-server=http://other.test:3128",
+    ],
 )
 def test_fetch_refuses_proxy_with_a_browser_proxy_flag(flag: str) -> None:
     with pytest.raises(FetchError, match="browser_args"):
@@ -854,14 +864,26 @@ def test_fetch_refuses_proxy_with_a_browser_proxy_flag(flag: str) -> None:
         )
 
 
-def test_fetch_refuses_proxy_with_a_webrtc_policy_flag() -> None:
-    """#451: proxy= sets its own WebRTC policy; a second one would decide which wins."""
+@pytest.mark.parametrize("arg", ["proxy-server=x", "--proxy-bypass-list=*", "-lang=de"])
+def test_proxy_check_allows_args_that_are_not_proxy_or_webrtc_flags(arg: str) -> None:
+    config = _checked_proxy(
+        "http://proxy.test:8080", RenderOptions(browser_args=(arg,)), pinned_ip=None
+    )
+    assert config == parse_proxy("http://proxy.test:8080")
+
+
+@pytest.mark.parametrize("dash", ["--", "-"])
+def test_fetch_refuses_proxy_with_a_webrtc_policy_flag(dash: str) -> None:
+    """#451: proxy= sets its own WebRTC policy; a second one would decide which wins.
+    Refused in either spelling Chromium accepts (#452)."""
     with pytest.raises(FetchError, match="WebRTC"):
         fetch(
             "https://example.com",
             proxy="http://proxy.test:8080",
             render=RenderOptions(
-                browser_args=("--force-webrtc-ip-handling-policy=default_public_interface_only",)
+                browser_args=(
+                    f"{dash}force-webrtc-ip-handling-policy=default_public_interface_only",
+                )
             ),
         )
 

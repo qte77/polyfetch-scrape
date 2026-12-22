@@ -181,7 +181,9 @@ class RenderOptions:
 
       ``browser_args`` with a proxy flag (``--proxy-server``, ``--proxy-pac-url``,
       ``--no-proxy-server``) or a ``--force-webrtc-ip-handling-policy`` flag raises
-      ``ValueError``, since it would replace or weaken the guard. Composes with
+      ``ValueError``, since it would replace or weaken the guard; the single-dash
+      spelling (``-proxy-server``), which Chromium accepted on one build checked, is
+      refused too. Composes with
       ``read_only``. No-op on the httpx/curl_cffi tiers. Off by default.
     """
 
@@ -213,17 +215,13 @@ class RenderOptions:
     block_internal: bool = False
 
     def __post_init__(self) -> None:
-        if self.block_internal and any(
-            arg.startswith(BROWSER_PROXY_FLAGS) for arg in self.browser_args
-        ):
+        if self.block_internal and has_browser_flag(self.browser_args, BROWSER_PROXY_FLAGS):
             msg = (
                 "block_internal routes the browser through its own pinning proxy; "
                 "drop the proxy flag from browser_args"
             )
             raise ValueError(msg)
-        if self.block_internal and any(
-            arg.startswith(WEBRTC_POLICY_FLAG) for arg in self.browser_args
-        ):
+        if self.block_internal and has_browser_flag(self.browser_args, (WEBRTC_POLICY_FLAG,)):
             msg = (
                 "block_internal sets its own WebRTC IP-handling policy; "
                 "drop that flag from browser_args"
@@ -236,3 +234,18 @@ BROWSER_PROXY_FLAGS = ("--proxy-server", "--proxy-pac-url", "--no-proxy-server")
 
 # block_internal and a caller proxy keep WebRTC off UDP the proxy doesn't carry (#443, #451).
 WEBRTC_POLICY_FLAG = "--force-webrtc-ip-handling-policy"
+
+
+def has_browser_flag(args: tuple[str, ...], flags: tuple[str, ...]) -> bool:
+    """Whether any of ``args`` starts with one of ``flags`` (written with ``--``).
+
+    Chromium also accepts a single leading dash (``-proxy-server``; checked on one
+    build, #452), so each switch is compared with surrounding whitespace removed and its
+    leading dashes normalised to ``--``. An arg without a leading dash is not a switch
+    and never matches.
+    """
+    for arg in args:
+        switch = arg.strip()
+        if switch.startswith("-") and f"--{switch.lstrip('-')}".startswith(flags):
+            return True
+    return False
