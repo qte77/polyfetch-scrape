@@ -25,6 +25,7 @@ from patchright.sync_api import Error as PwError
 from patchright.sync_api import TimeoutError as PwTimeoutError
 from patchright.sync_api import sync_playwright
 
+from polyfetch_scrape._backends import is_success_status
 from polyfetch_scrape._backends._fingerprint import fingerprint_report
 from polyfetch_scrape._backends.patchright_backend import (
     apply_cookies,
@@ -227,9 +228,20 @@ class RenderSession:
         if self._network_capture is not None:
             self.network_log = self._network_capture.entries
         self._video = self.page.video if self._opts.record_video_dir is not None else None
+        status: int | None = None
         try:
-            self.page.goto(self._url, wait_until=self._wait_until, timeout=self._timeout_ms)
+            # Navigate to "commit" first, like the fetch path (#446): a challenge page that
+            # keeps polling never reaches networkidle, so the timeout names its status (#453).
+            response = self.page.goto(self._url, wait_until="commit", timeout=self._timeout_ms)
+            status = None if response is None else int(response.status)
+            self.page.wait_for_load_state(self._wait_until, timeout=self._timeout_ms)
         except PwTimeoutError as exc:
+            if status is not None and not is_success_status(status):
+                raise FetchError(
+                    f"render_session: HTTP {status}, page did not reach {self._wait_until}: "
+                    f"{self._url}",
+                    status=status,
+                ) from exc
             raise FetchError(f"render_session: navigation timed out: {self._url}") from exc
         except PwError as exc:
             kind = navigation_failure(exc)
