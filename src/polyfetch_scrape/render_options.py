@@ -234,5 +234,5 @@ class RenderOptions:
 # Chromium flags that would replace the block_internal pinning proxy (#355).
 BROWSER_PROXY_FLAGS = ("--proxy-server", "--proxy-pac-url", "--no-proxy-server")
 
-# block_internal keeps WebRTC off UDP the pinning proxy doesn't carry (#443).
+# block_internal and a caller proxy keep WebRTC off UDP the proxy doesn't carry (#443, #451).
 WEBRTC_POLICY_FLAG = "--force-webrtc-ip-handling-policy"
