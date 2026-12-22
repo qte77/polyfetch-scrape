@@ -237,20 +237,43 @@ def test_proxy_stops_listening_on_exit() -> None:
 
 
 @pytest.mark.parametrize(
-    "arg", ["--proxy-server=http://p:3128", "--proxy-pac-url=http://p/x.pac", "--no-proxy-server"]
+    "arg",
+    [
+        "--proxy-server=http://p:3128",
+        "--proxy-pac-url=http://p/x.pac",
+        "--no-proxy-server",
+        # Chromium accepts a single dash too (#452)
+        "-proxy-server=http://p:3128",
+        "-proxy-pac-url=http://p/x.pac",
+        "-no-proxy-server",
+        # leading whitespace is stripped before matching
+        " --proxy-server=http://p:3128",
+        "\t-proxy-server=http://p:3128",
+    ],
 )
 def test_block_internal_refuses_a_user_proxy_flag(arg: str) -> None:
     with pytest.raises(ValueError, match="block_internal"):
         RenderOptions(block_internal=True, browser_args=(arg,))
 
 
-def test_block_internal_refuses_a_user_webrtc_policy_flag() -> None:
+@pytest.mark.parametrize(
+    "arg",
+    # no leading dash is not a switch; --proxy-bypass-list only shares a prefix
+    ["proxy-server=http://p:3128", "--proxy-bypass-list=*", "-lang=de"],
+)
+def test_block_internal_allows_args_that_are_not_proxy_flags(arg: str) -> None:
+    assert RenderOptions(block_internal=True, browser_args=(arg,)).browser_args == (arg,)
+
+
+@pytest.mark.parametrize("dash", ["--", "-"])
+def test_block_internal_refuses_a_user_webrtc_policy_flag(dash: str) -> None:
     """#443: block_internal sets its own WebRTC IP-handling policy; a second one in
-    ``browser_args`` could weaken it, so it is refused like a proxy flag."""
+    ``browser_args`` could weaken it, so it is refused like a proxy flag, in either
+    spelling Chromium accepts (#452)."""
     with pytest.raises(ValueError, match="block_internal"):
         RenderOptions(
             block_internal=True,
-            browser_args=("--force-webrtc-ip-handling-policy=default",),
+            browser_args=(f"{dash}force-webrtc-ip-handling-policy=default",),
         )
 
 

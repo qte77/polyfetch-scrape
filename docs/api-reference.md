@@ -65,6 +65,8 @@ A `Location` that can't be parsed (a broken IPv6 host, a port out of range) rais
 - a proxy flag in `RenderOptions.browser_args` (`--proxy-server`, `--proxy-pac-url`, `--no-proxy-server`): pass the proxy once;
 - `--force-webrtc-ip-handling-policy` in `RenderOptions.browser_args`: `proxy` sets its own (below).
 
+Both refusals also catch the single-dash spelling (`-proxy-server`), which Chromium accepted when checked on one build ([#452](https://github.com/qte77/polyfetch-scrape/issues/452)).
+
 On the patchright tier, Chromium sent the credentials only after the proxy answered `407`. `--proxy-bypass-list=*` in `browser_args` is not refused: it did not route an `http://` target around the proxy. Both were e2e-tested on one Chromium build; other bypass rules and `https://` targets were not. The proxy carries TCP only, so Chromium is launched with `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`: a page's WebRTC STUN request no longer goes out over UDP from your real address ([#451](https://github.com/qte77/polyfetch-scrape/issues/451), e2e-tested on one Chromium build with a `stun:` server). WebRTC then gathers no UDP candidates, which a page can notice; WebRTC over TCP through the proxy (TURN over TCP) was not tested.
 
 `render_session()` takes no proxy.
@@ -242,7 +244,8 @@ RenderOptions(
 #     internal http(s) URLs early. Both fail closed. Service workers are blocked. Composes
 #     with read_only. A no-op on the httpx/curl_cffi tiers. WebRTC is kept off UDP outside
 #     the proxy via --force-webrtc-ip-handling-policy=disable_non_proxied_udp (#443). A proxy
-#     flag or that WebRTC flag in browser_args raises ValueError.
+#     flag or that WebRTC flag in browser_args raises ValueError, written with one leading
+#     dash or two (Chromium accepted both on one build checked, #452).
 #     Details: RenderOptions.block_internal.
 
 RenderAction(verb, selector=None, text=None, value=None, ms=None)
