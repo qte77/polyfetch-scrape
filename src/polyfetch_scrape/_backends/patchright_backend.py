@@ -165,12 +165,14 @@ def is_no_display_error(exc: BaseException) -> bool:
     return "XServer" in text or "Missing X server" in text
 
 
-_ENV_PROXY_VARS = ("http_proxy", "https_proxy", "all_proxy")
+_ENV_PROXY_VARS = ("http_proxy", "https_proxy", "all_proxy", "socks_server")
 
 
 def _env_proxy_set() -> bool:
     """True when a non-empty proxy variable is set, in either case; Chromium on Linux
-    sends the page through it (e2e-tested for ``HTTP_PROXY``, #457)."""
+    sends the page through it (e2e-tested for ``HTTP_PROXY``; ``SOCKS_SERVER`` drew a
+    SOCKS5 handshake on one build, #457). ``NO_PROXY`` is not consulted: a host it sends
+    direct still gets the flag, which fails closed."""
     return any(os.environ.get(var) or os.environ.get(var.upper()) for var in _ENV_PROXY_VARS)
 
 

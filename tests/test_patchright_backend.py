@@ -34,9 +34,11 @@ _ENV_PROXY_VARS = (
     "HTTP_PROXY",
     "HTTPS_PROXY",
     "ALL_PROXY",
+    "SOCKS_SERVER",
     "http_proxy",
     "https_proxy",
     "all_proxy",
+    "socks_server",
 )
 
 
@@ -2779,6 +2781,21 @@ def test_launch_chromium_with_an_env_proxy_keeps_the_callers_webrtc_policy(
     patchright_backend.launch_chromium(pw, RenderOptions(browser_args=(flag,)))
 
     pw.chromium.launch.assert_called_once_with(headless=True, args=[flag])
+
+
+def test_launch_chromium_keeps_the_webrtc_flag_when_no_proxy_is_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#457: NO_PROXY may send some hosts direct; the flag stays on, failing closed."""
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.test:8080")
+    monkeypatch.setenv("NO_PROXY", "*")
+    pw = MagicMock()
+
+    patchright_backend.launch_chromium(pw, RenderOptions())
+
+    pw.chromium.launch.assert_called_once_with(
+        headless=True, args=["--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]
+    )
 
 
 def test_launch_chromium_ignores_an_empty_env_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
