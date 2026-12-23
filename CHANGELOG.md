@@ -13,6 +13,20 @@ Per-PR changes are staged as [scriv](https://scriv.readthedocs.io/) fragments in
 
 <!-- scriv-insert-here -->
 
+## [0.17.1] - 2026-12-22
+
+### Fixed
+
+- `render_session` now navigates in two steps like `fetch` (#446): it waits for the response, then for `wait_until`. A page that answers 4xx/5xx and never reaches that load state, such as a polling challenge under `networkidle`, now raises a `FetchError` that names the status (`.status` is set) instead of a bare "navigation timed out". Pages that load open the session as before ([#453](https://github.com/qte77/polyfetch-scrape/issues/453)).
+
+### Security
+
+- `RenderOptions(block_internal=True)` / `render_session(..., block_internal=True)` now also keeps WebRTC off UDP outside its pinning proxy. That proxy carries TCP only, so a page could still send a WebRTC STUN request over UDP to an internal host. Chromium is now launched with `--force-webrtc-ip-handling-policy=disable_non_proxied_udp` under `block_internal`, which stops that request (e2e-tested; WebRTC over TCP, QUIC and WebTransport are not tested) ([#443](https://github.com/qte77/polyfetch-scrape/issues/443)). A `--force-webrtc-ip-handling-policy` flag in `browser_args` together with `block_internal` now raises `ValueError`.
+
+- With `fetch(proxy=...)` / `--proxy`, the browser tier now launches Chromium with WebRTC kept off UDP outside the proxy, so a page's STUN request no longer reveals your real IP (e2e-tested on one Chromium build); `--force-webrtc-ip-handling-policy` in `browser_args` is refused together with a proxy ([#451](https://github.com/qte77/polyfetch-scrape/issues/451)).
+
+- The `browser_args` refusals (a proxy flag or `--force-webrtc-ip-handling-policy` with `block_internal`, or with `fetch(proxy=...)`) now also catch the single-dash spelling such as `-proxy-server`, which Chromium accepted on one build checked, and ignore surrounding whitespace. In that probe a single-dash flag did not override a per-context proxy or the WebRTC flag polyfetch appends, so this aligns the guards with what Chromium parses rather than closing a seen bypass ([#452](https://github.com/qte77/polyfetch-scrape/issues/452)).
+
 ## [0.17.0] - 2026-12-19
 
 ### Added
