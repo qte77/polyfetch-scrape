@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
+from typing import Any
 from urllib.parse import urlparse
 
 import pytest
@@ -1102,3 +1103,95 @@ def test_headed_render_session_without_display_raises_display_error(
     with pytest.raises(FetchError, match="display") as excinfo:
         render_session("about:blank", headless=False).__enter__()
     assert "doctor" not in str(excinfo.value)
+
+
+# --- read_only guard (#311) on real Chromium: the unit tests mock the route ---
+
+_READ_ONLY_PAGE = """<html><body>
+<a id="in" href="/site/next">in scope</a>
+<a id="out" href="/other/">out of scope</a>
+<form id="post" method="post" action="/site/submit"><button id="send">send</button></form>
+<script>fetch('/site/beacon', {method: 'POST', body: 'x'}).catch(() => {});</script>
+</body></html>"""
+
+
+@pytest.fixture
+def read_only_server() -> Iterator[tuple[str, list[tuple[str, str]]]]:
+    """Serves ``_READ_ONLY_PAGE`` for every path; yields the start URL and the
+    ``(method, path)`` list of every request that reached the server."""
+    seen: list[tuple[str, str]] = []
+    body = _READ_ONLY_PAGE.encode()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            seen.append((self.command, self.path))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self) -> None:  # records a POST that got past the guard
+            self.do_GET()
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_address[1]}/site/", seen
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_read_only_fetch_keeps_a_page_post_off_the_server(read_only_server) -> None:
+    """#311: the page renders, but its own POST beacon never leaves the browser."""
+    start, seen = read_only_server
+    resp = fetch(start, tier="patchright", timeout=15, render=RenderOptions(read_only=True))
+    assert resp.status == 200
+    assert ("GET", "/site/") in seen
+    assert [m for m, _ in seen] == ["GET"] * len(seen)
+
+
+def _is_nav(request: Any) -> bool:
+    return request.is_navigation_request()
+
+
+def test_read_only_session_blocks_posts_and_off_scope_navigation(read_only_server) -> None:
+    """#311: in a session, a script POST, a form POST and a link out of the start path
+    are aborted in the browser, while GETs and an in-scope link go through. A blocked
+    top-level navigation leaves Chromium's error page; go_back() returns to the page."""
+    start, seen = read_only_server
+    with render_session(start, timeout=15, read_only=True) as s:
+        page = s.page
+        sent = page.evaluate(
+            "() => fetch('/site/beacon', {method: 'POST', body: 'x'})"
+            ".then(() => 'sent', () => 'blocked')"
+        )
+        status = page.evaluate("() => fetch('/site/data').then(r => r.status)")
+        # go_back() reloads the page, whose script fires its POST beacon again: match
+        # only the navigation the click starts.
+        with page.expect_event("requestfailed", predicate=_is_nav) as failed_post:
+            page.click("#send")
+        assert failed_post.value.method == "POST"
+        page.wait_for_url("chrome-error://**")
+        page.go_back()
+        assert page.url == start
+        with page.expect_event("requestfailed", predicate=_is_nav) as failed_nav:
+            page.click("#out")
+        assert urlparse(failed_nav.value.url).path == "/other/"
+        page.wait_for_url("chrome-error://**")
+        page.go_back()
+        assert page.url == start
+        with page.expect_navigation():
+            page.click("#in")
+        assert urlparse(page.url).path == "/site/next"
+    assert sent == "blocked"
+    assert status == 200
+    assert ("GET", "/site/data") in seen
+    assert ("GET", "/site/next") in seen
+    assert "POST" not in {m for m, _ in seen}
+    assert "/other/" not in {p for _, p in seen}
