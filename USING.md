@@ -287,7 +287,7 @@ polyfetch fetch https://example.com/page --storage-state session.json --json
 - Only `fetch` reads `POLYFETCH_PROXY`. `bulk`, `discover` and `hunt` ignore it and go direct (their `HTTP(S)_PROXY` handling is unchanged).
 - Redirect hops are still SSRF-checked with your local DNS before they are fetched, so the names are looked up locally, not through the proxy.
 - Refused before anything is fetched: with `--archive-fallback` (exit `2`), whose archive read would go direct, around the proxy; and (exit `1`) with a proxy flag or `--force-webrtc-ip-handling-policy` in `--browser-arg`, or a malformed proxy URL.
-- The browser tier keeps WebRTC off UDP outside the proxy, so a page's STUN request no longer reveals your real IP (e2e-tested on one Chromium build; [#451](https://github.com/qte77/polyfetch-scrape/issues/451)).
+- The browser tier keeps WebRTC off UDP outside the proxy, so a page's STUN request no longer reveals your real IP (e2e-tested on one Chromium build; [#451](https://github.com/qte77/polyfetch-scrape/issues/451)). It does the same without `--proxy` when `HTTP(S)_PROXY`, `ALL_PROXY` or `SOCKS_SERVER` is set, since Chromium on Linux uses those too; `NO_PROXY` does not lift it ([#457](https://github.com/qte77/polyfetch-scrape/issues/457), details in [`docs/api-reference.md`](docs/api-reference.md#fetch)).
 - One proxy, passed through as is: polyfetch does not rotate proxies or pick a vendor. From Python it is `fetch(proxy=...)`, which also refuses `block_internal` and a pin ([`docs/api-reference.md`](docs/api-reference.md#fetch)).
 
 If you read a Wayback Machine capture yourself, these traps were observed on 2026-12-09 ([#329](https://github.com/qte77/polyfetch-scrape/issues/329)):

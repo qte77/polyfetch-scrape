@@ -1,5 +1,6 @@
 import contextlib
 import json
+import os
 import posixpath
 import re
 import time
@@ -30,7 +31,12 @@ from polyfetch_scrape._backends._pinning_proxy import PinningProxy
 from polyfetch_scrape._backends._proxy import ProxyConfig
 from polyfetch_scrape._platform import ensure_browser_tier_supported
 from polyfetch_scrape.errors import BrowserCrashed, FetchError
-from polyfetch_scrape.render_options import WEBRTC_POLICY_FLAG, RenderAction, RenderOptions
+from polyfetch_scrape.render_options import (
+    WEBRTC_POLICY_FLAG,
+    RenderAction,
+    RenderOptions,
+    has_browser_flag,
+)
 from polyfetch_scrape.response import Response
 from polyfetch_scrape.retry import RetryPolicy, next_delay, parse_retry_after, should_retry
 
@@ -159,18 +165,33 @@ def is_no_display_error(exc: BaseException) -> bool:
     return "XServer" in text or "Missing X server" in text
 
 
+_ENV_PROXY_VARS = ("http_proxy", "https_proxy", "all_proxy", "socks_server")
+
+
+def _env_proxy_set() -> bool:
+    """True when a non-empty proxy variable is set, in either case; Chromium on Linux
+    sends the page through it (e2e-tested for ``HTTP_PROXY``; ``SOCKS_SERVER`` drew a
+    SOCKS5 handshake on one build, #457). ``NO_PROXY`` is not consulted: a host it sends
+    direct still gets the flag, which fails closed."""
+    return any(os.environ.get(var) or os.environ.get(var.upper()) for var in _ENV_PROXY_VARS)
+
+
 def _launch_kwargs(opts: RenderOptions, *, proxied: bool = False) -> dict[str, Any]:
     """``chromium.launch`` keywords; ``args`` only when there are flags (#333).
 
-    ``block_internal`` and a caller proxy (``proxied``) add a WebRTC policy that keeps
-    WebRTC off UDP outside the proxy. A proxy carries TCP only, so a page could otherwise
-    reach an internal host over UDP, e.g. with a STUN request (#443), or send UDP from
-    the real address past the caller's proxy (#451); both e2e-tested. The flag is
+    ``block_internal``, a caller proxy (``proxied``) and an environment proxy add a WebRTC
+    policy that keeps WebRTC off UDP outside the proxy. A proxy carries TCP only, so a page
+    could otherwise reach an internal host over UDP, e.g. with a STUN request (#443), or
+    send UDP from the real address past the proxy (#451, #457); all e2e-tested. The flag is
     browser-wide; each launch serves one fetch or one session, so it never spills onto
-    other contexts.
+    other contexts. A caller's own policy flag, refused with the other two, wins over an
+    environment proxy.
     """
     args = list(opts.browser_args)
-    if opts.block_internal or proxied:
+    env_proxied = _env_proxy_set() and not has_browser_flag(
+        opts.browser_args, (WEBRTC_POLICY_FLAG,)
+    )
+    if opts.block_internal or proxied or env_proxied:
         args.append(f"{WEBRTC_POLICY_FLAG}=disable_non_proxied_udp")
     if args:
         return {"headless": opts.headless, "args": args}
