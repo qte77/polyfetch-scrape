@@ -1051,16 +1051,25 @@ def _serve_html(html: str) -> Iterator[int]:
             thread.join()
 
 
-@pytest.mark.parametrize(("proxied", "reaches"), [(False, True), (True, False)])
-def test_caller_proxy_keeps_webrtc_off_unproxied_udp(proxied: bool, reaches: bool) -> None:
-    """#451: a proxy carries TCP only, so a page's WebRTC STUN request could go out over
-    UDP from the real address. The direct run is the control: it proves the page does send
-    STUN, so silence through the proxy means blocked. ``target.invalid`` cannot resolve, so
-    the proxied page can only come from the proxy. Without the flag the proxied run did
-    reach the listener (checked on Chromium 156), so the flag is what silences it."""
+@pytest.mark.parametrize(
+    ("route", "reaches"), [("direct", True), ("caller", False), ("env", False)]
+)
+def test_proxy_keeps_webrtc_off_unproxied_udp(
+    monkeypatch: pytest.MonkeyPatch, route: str, reaches: bool
+) -> None:
+    """#451, #457: a proxy carries TCP only, so a page's WebRTC STUN request could go out
+    over UDP from the real address. The direct run is the control: it proves the page does
+    send STUN, so silence through the proxy means blocked. ``target.invalid`` cannot
+    resolve, so the proxied page can only come from the proxy: that also proves Chromium
+    uses ``HTTP_PROXY`` from the environment. Without the flag both proxied runs did reach
+    the listener (checked on Chromium 156), so the flag is what silences them."""
     from polyfetch_scrape._backends import patchright_backend
     from polyfetch_scrape._backends._proxy import parse_proxy
 
+    for var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        monkeypatch.delenv(var, raising=False)
+        monkeypatch.delenv(var.lower(), raising=False)
+    proxied = route != "direct"
     with _udp_listener("127.0.0.2") as (udp_port, datagrams):
         html = (
             f"<script>({_GATHER_ICE})('stun:127.0.0.2:{udp_port}').then(() =>"
@@ -1069,6 +1078,8 @@ def test_caller_proxy_keeps_webrtc_off_unproxied_udp(proxied: bool, reaches: boo
             "</script>"
         )
         with _serve_html(html) as port:
+            if route == "env":
+                monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{port}")
             patchright_backend.attempt(
                 method="GET",
                 url="http://target.invalid/" if proxied else f"http://127.0.0.1:{port}/",
@@ -1076,7 +1087,7 @@ def test_caller_proxy_keeps_webrtc_off_unproxied_udp(proxied: bool, reaches: boo
                 timeout=30.0,
                 policy=RetryPolicy(max_attempts=1),
                 render=RenderOptions(wait_for_selector="#done"),
-                proxy=parse_proxy(f"http://127.0.0.1:{port}") if proxied else None,
+                proxy=parse_proxy(f"http://127.0.0.1:{port}") if route == "caller" else None,
             )
     assert bool(datagrams) is reaches
 
