@@ -463,7 +463,7 @@ after an allowed request isn't re-checked, and WebSocket traffic isn't routed. S
 [`docs/api-reference.md`](api-reference.md) (`read_only`). Typing is your choice: the
 guard stops a POST submit, not what a GET form carries in its query string.
 
-A blocked submit or off-scope link leaves the tab on Chromium's error page
+A blocked same-tab submit or off-scope link leaves the tab on Chromium's error page
 (`chrome-error://chromewebdata/`), not on your page; `s.page.go_back()` returns to it.
 That reload runs the page's scripts again.
 
