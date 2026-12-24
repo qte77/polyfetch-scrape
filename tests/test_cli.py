@@ -1937,3 +1937,92 @@ def test_fetch_refuses_proxy_with_archive_fallback(monkeypatch: pytest.MonkeyPat
     assert "POLYFETCH_PROXY" in result.output  # Rich styles "--proxy" itself in CI
     assert "s3cret" not in result.output
     assert captured == {}
+
+
+# --- --read-only / --block-internal (#311) ---------------------------------------------
+
+
+def test_fetch_safety_flags_default_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("POLYFETCH_PROXY", raising=False)
+    captured = _capture_fetch(monkeypatch)
+
+    result = runner.invoke(app, ["fetch", "https://x.test"])
+
+    assert result.exit_code == 0, result.output
+    render = captured["render"]
+    assert render.read_only is False  # type: ignore[attr-defined]
+    assert render.block_internal is False  # type: ignore[attr-defined]
+
+
+def test_fetch_safety_flags_build_render_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("POLYFETCH_PROXY", raising=False)
+    captured = _capture_fetch(monkeypatch)
+
+    result = runner.invoke(app, ["fetch", "https://x.test", "--read-only", "--block-internal"])
+
+    assert result.exit_code == 0, result.output
+    render = captured["render"]
+    assert render.read_only is True  # type: ignore[attr-defined]
+    assert render.block_internal is True  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    "browser_arg",
+    ["--browser-arg=--proxy-server=http://p.test:8080", "--browser-arg=--no-proxy-server"],
+)
+def test_fetch_block_internal_with_a_proxy_browser_arg_is_a_usage_error(
+    monkeypatch: pytest.MonkeyPatch, browser_arg: str
+) -> None:
+    """RenderOptions refuses the pair; the CLI shows it as a usage error, not a traceback."""
+    monkeypatch.delenv("POLYFETCH_PROXY", raising=False)
+    captured = _capture_fetch(monkeypatch)
+
+    result = runner.invoke(app, ["fetch", "https://x.test", "--block-internal", browser_arg])
+
+    assert result.exit_code == 2, result.output
+    assert "block_internal" in result.output
+    assert captured == {}
+
+
+def test_fetch_block_internal_with_proxy_is_a_usage_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The browser already goes through the guard's own proxy; refuse before any fetch."""
+    monkeypatch.setenv("POLYFETCH_PROXY", "http://u:s3cret@p.test:8080")
+    captured = _capture_fetch(monkeypatch)
+
+    result = runner.invoke(app, ["fetch", "https://x.test", "--block-internal"])
+
+    assert result.exit_code == 2, result.output
+    assert "POLYFETCH_PROXY" in result.output  # Rich styles "--proxy" itself in CI
+    assert "s3cret" not in result.output
+    assert captured == {}
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [["--method", "POST"], ["--method", "delete"], ["--data", "a=1"], ["--json-body", "{}"]],
+)
+def test_fetch_read_only_with_a_write_request_is_a_usage_error(
+    monkeypatch: pytest.MonkeyPatch, extra: list[str]
+) -> None:
+    """The httpx tier would send the write itself; --read-only refuses it up front."""
+    monkeypatch.delenv("POLYFETCH_PROXY", raising=False)
+    captured = _capture_fetch(monkeypatch)
+
+    result = runner.invoke(app, ["fetch", "https://x.test", "--read-only", *extra])
+
+    assert result.exit_code == 2, result.output
+    assert "GET" in result.output
+    assert captured == {}
+
+
+@pytest.mark.parametrize("method", ["GET", "head"])
+def test_fetch_read_only_allows_get_and_head(monkeypatch: pytest.MonkeyPatch, method: str) -> None:
+    monkeypatch.delenv("POLYFETCH_PROXY", raising=False)
+    captured = _capture_fetch(monkeypatch)
+
+    result = runner.invoke(app, ["fetch", "https://x.test", "--read-only", "--method", method])
+
+    assert result.exit_code == 0, result.output
+    assert captured["render"].read_only is True  # type: ignore[attr-defined]
