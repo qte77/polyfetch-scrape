@@ -40,7 +40,7 @@ WORKDIR /home/polyfetch
 ENTRYPOINT ["polyfetch"]
 CMD ["--help"]
 
-FROM debian:testing-slim@sha256:501494a9e260de3e9e8989acab51064bbf4235f10cca22957df12d89f3023e12 AS camoufox
+FROM debian:testing-slim@sha256:c6d4cef12c1a0f453bf3ef1c52ec1f04011339e201b839d8d81cb9ad400c10e0 AS camoufox
 # Camoufox: separate image, separate base. Debian testing, because the first session that
 # ran it needed an NSS newer than bookworm ships (unverified, see USING.md). Runs as a
 # non-root user; the browser is fetched as that user so its cache is writable. If that
