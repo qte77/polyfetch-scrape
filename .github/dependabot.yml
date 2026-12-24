@@ -16,11 +16,15 @@ updates:
       prefix: "chore(deps)"
     labels:
       - "dependencies"
-      - "python"
   - package-ecosystem: "docker"
     directory: "/"
     schedule:
       interval: "weekly"
+    # One PR for all images: the ruleset needs an up-to-date branch, so separate PRs
+    # each wait for a rebase after the first one merges.
+    groups:
+      docker-images:
+        patterns: ["*"]
     # A new Python minor in the base image needs wheels for every dep (greenlet had
     # none for 3.15, #436) and CI coverage; move it by hand.
     ignore:
@@ -30,7 +34,6 @@ updates:
       prefix: "chore(docker)"
     labels:
       - "dependencies"
-      - "docker"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
@@ -42,4 +45,3 @@ updates:
       prefix: "chore(ci)"
     labels:
       - "dependencies"
-      - "github-actions"
