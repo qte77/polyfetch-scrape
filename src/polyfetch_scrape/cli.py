@@ -283,9 +283,21 @@ def _build_render_options(
 
 
 def _check_safety_flags(
-    *, read_only: bool, block_internal: bool, method: str, has_body: bool, proxied: bool
+    *,
+    read_only: bool,
+    block_internal: bool,
+    method: str,
+    has_body: bool,
+    proxied: bool,
+    top_tier: Tier,
 ) -> None:
     """Refuse a safety flag the request itself contradicts, before any fetch (#311)."""
+    if (read_only or block_internal) and top_tier != "patchright":
+        # Like --browser-arg: a guard that can never run is refused, not silently ignored.
+        raise typer.BadParameter(
+            f"--read-only and --block-internal need the patchright tier, but the tier "
+            f"range ends at {top_tier}"
+        )
     if read_only and (method.upper() not in ("GET", "HEAD") or has_body):
         raise typer.BadParameter(
             "--read-only allows only a GET or HEAD without a request body: the httpx and "
@@ -420,9 +432,10 @@ def fetch_cmd(
         bool,
         typer.Option(
             "--read-only",
-            help="Browser tier: abort the page's non-GET requests and its navigations "
-            "outside the start URL's scope. A guard, not a sandbox: page scripts still run. "
-            "A usage error with a method other than GET/HEAD or a request body.",
+            help="Browser tier: abort the page's non-GET requests and its top-level "
+            "navigations outside the start URL's scope. A guard, not a sandbox: page "
+            "scripts still run. A usage error when the tier range excludes patchright, "
+            "or with a method other than GET/HEAD or a request body.",
         ),
     ] = False,
     block_internal: Annotated[
@@ -430,7 +443,8 @@ def fetch_cmd(
         typer.Option(
             "--block-internal",
             help="Browser tier: stop the page from making the browser reach loopback, "
-            "private, link-local or cloud-metadata addresses. Not with --proxy or a proxy "
+            "private, link-local or cloud-metadata addresses. A usage error when the tier "
+            "range excludes patchright, or with --proxy or a proxy "
             "--browser-arg.",
         ),
     ] = False,
@@ -571,8 +585,8 @@ def fetch_cmd(
         method=method,
         has_body=body_json is not None or body_content is not None,
         proxied=proxy is not None,
+        top_tier=_as_tier(tier) or _as_tier(max_tier) or "patchright",
     )
-    _ensure_output_dirs(screenshot_out, video_out, har_out)
     render = _build_render_options(
         wait_until=wait_until,
         wait_for_selector=wait_for_selector,
@@ -591,6 +605,7 @@ def fetch_cmd(
         read_only=read_only,
         block_internal=block_internal,
     )
+    _ensure_output_dirs(screenshot_out, video_out, har_out)
     archive_fields: dict[str, str] = {}
     try:
         resp = fetch(
