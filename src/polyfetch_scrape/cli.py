@@ -255,23 +255,59 @@ def _build_render_options(
     headless: bool,
     storage_state: Path | None,
     browser_args: list[str] | None,
+    read_only: bool,
+    block_internal: bool,
 ) -> RenderOptions:
-    return RenderOptions(
-        wait_until=wait_until,  # type: ignore[arg-type]
-        wait_for_selector=wait_for_selector,
-        wait_for_function=wait_for_function,
-        screenshot=screenshot,
-        device=device,
-        viewport=_parse_viewport(viewport) if viewport is not None else None,
-        color_scheme=_as_color_scheme(color_scheme),
-        user_agent=user_agent,
-        locale=locale,
-        record_video_dir=video_out,
-        record_har_path=har_out,
-        headless=headless,
-        storage_state=storage_state,
-        browser_args=tuple(browser_args or ()),
-    )
+    viewport_size = _parse_viewport(viewport) if viewport is not None else None
+    try:
+        return RenderOptions(
+            wait_until=wait_until,  # type: ignore[arg-type]
+            wait_for_selector=wait_for_selector,
+            wait_for_function=wait_for_function,
+            screenshot=screenshot,
+            device=device,
+            viewport=viewport_size,
+            color_scheme=_as_color_scheme(color_scheme),
+            user_agent=user_agent,
+            locale=locale,
+            record_video_dir=video_out,
+            record_har_path=har_out,
+            headless=headless,
+            storage_state=storage_state,
+            browser_args=tuple(browser_args or ()),
+            read_only=read_only,
+            block_internal=block_internal,
+        )
+    except ValueError as exc:  # e.g. block_internal with a proxy --browser-arg
+        raise typer.BadParameter(str(exc)) from exc
+
+
+def _check_safety_flags(
+    *,
+    read_only: bool,
+    block_internal: bool,
+    method: str,
+    has_body: bool,
+    proxied: bool,
+    top_tier: Tier,
+) -> None:
+    """Refuse a safety flag the request itself contradicts, before any fetch (#311)."""
+    if (read_only or block_internal) and top_tier != "patchright":
+        # Like --browser-arg: a guard that can never run is refused, not silently ignored.
+        raise typer.BadParameter(
+            f"--read-only and --block-internal need the patchright tier, but the tier "
+            f"range ends at {top_tier}"
+        )
+    if read_only and (method.upper() not in ("GET", "HEAD") or has_body):
+        raise typer.BadParameter(
+            "--read-only allows only a GET or HEAD without a request body: the httpx and "
+            "curl_cffi tiers would send the write themselves"
+        )
+    if block_internal and proxied:
+        raise typer.BadParameter(
+            "--block-internal sends the browser through its own guard proxy, so it cannot "
+            "also use --proxy (or POLYFETCH_PROXY); use one or the other"
+        )
 
 
 _TIMEOUT_HELP = (
@@ -392,6 +428,26 @@ def fetch_cmd(
             "HAR/video outputs, never commit or share one uninspected.",
         ),
     ] = None,
+    read_only: Annotated[
+        bool,
+        typer.Option(
+            "--read-only",
+            help="Browser tier: abort the page's non-GET requests and its top-level "
+            "navigations outside the start URL's scope. A guard, not a sandbox: page "
+            "scripts still run. A usage error when the tier range excludes patchright, "
+            "or with a method other than GET/HEAD or a request body.",
+        ),
+    ] = False,
+    block_internal: Annotated[
+        bool,
+        typer.Option(
+            "--block-internal",
+            help="Browser tier: stop the page from making the browser reach loopback, "
+            "private, link-local or cloud-metadata addresses. A usage error when the tier "
+            "range excludes patchright, or with --proxy or a proxy "
+            "--browser-arg.",
+        ),
+    ] = False,
     tier: Annotated[
         _TierChoice | None,
         typer.Option(
@@ -523,7 +579,14 @@ def fetch_cmd(
             private_request=storage_state is not None,
             proxied=proxy is not None,
         )
-    _ensure_output_dirs(screenshot_out, video_out, har_out)
+    _check_safety_flags(
+        read_only=read_only,
+        block_internal=block_internal,
+        method=method,
+        has_body=body_json is not None or body_content is not None,
+        proxied=proxy is not None,
+        top_tier=_as_tier(tier) or _as_tier(max_tier) or "patchright",
+    )
     render = _build_render_options(
         wait_until=wait_until,
         wait_for_selector=wait_for_selector,
@@ -539,7 +602,10 @@ def fetch_cmd(
         headless=not headed,
         storage_state=storage_state,
         browser_args=browser_arg,
+        read_only=read_only,
+        block_internal=block_internal,
     )
+    _ensure_output_dirs(screenshot_out, video_out, har_out)
     archive_fields: dict[str, str] = {}
     try:
         resp = fetch(
