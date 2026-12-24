@@ -10,10 +10,10 @@
 # uv is copied from its own image. The registry needs a token to resolve a digest
 # read-only, so this one is pinned by exact version tag; dependabot's docker ecosystem
 # bumps it.
-FROM ghcr.io/astral-sh/uv:0.13.17 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
 # glibc base: patchright ships no musllinux wheel.
-FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3 AS builder
+FROM python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7 AS builder
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=0
 WORKDIR /app
@@ -23,7 +23,7 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY src ./src
 RUN uv sync --frozen --no-dev --no-editable
 
-FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3 AS polyfetch
+FROM python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7 AS polyfetch
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     PATH=/app/.venv/bin:$PATH
 COPY --from=builder /app/.venv /app/.venv
@@ -40,7 +40,7 @@ WORKDIR /home/polyfetch
 ENTRYPOINT ["polyfetch"]
 CMD ["--help"]
 
-FROM debian:testing-slim@sha256:501494a9e260de3e9e8989acab51064bbf4235f10cca22957df12d89f3023e12 AS camoufox
+FROM debian:testing-slim@sha256:c6d4cef12c1a0f453bf3ef1c52ec1f04011339e201b839d8d81cb9ad400c10e0 AS camoufox
 # Camoufox: separate image, separate base. Debian testing, because the first session that
 # ran it needed an NSS newer than bookworm ships (unverified, see USING.md). Runs as a
 # non-root user; the browser is fetched as that user so its cache is writable. If that
