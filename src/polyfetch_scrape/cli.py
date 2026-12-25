@@ -488,9 +488,10 @@ def fetch_cmd(
         bool,
         typer.Option(
             "--manual",
-            help="When the last tier ends on a block or challenge, open a headed browser "
-            "window so a person can pass it (Enter, or --wait-for-function), then retry once "
-            "on patchright with that session. Needs a display a person can see. GET only; "
+            help="When the last tier ends on a block (a 403) or a suspected challenge page, "
+            "open a headed browser window so a person can pass it (Enter, or "
+            "--wait-for-function), then retry once on patchright with that session. "
+            "Needs a display a person can see. GET only; "
             "not with --archive-fallback, --read-only, --proxy or --browser-arg.",
         ),
     ] = False,
@@ -804,8 +805,9 @@ def _manual_retry(
             _exit_fetch_error(url, takeover_exc, json_output=json_output)
         except (PwError, OSError) as takeover_exc:
             first_line = (str(takeover_exc).strip().splitlines() or [repr(takeover_exc)])[0]
-            typer.echo(f"manual takeover failed: {first_line}", err=True)
-            raise typer.Exit(1) from takeover_exc
+            failed = FetchError(f"manual takeover failed: {first_line}")
+            failed.__cause__ = takeover_exc
+            _exit_fetch_error(url, failed, json_output=json_output)
         retry: dict[str, Any] = fetch_kwargs | {
             "tier": "patchright",
             "min_tier": None,

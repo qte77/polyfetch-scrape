@@ -2340,6 +2340,36 @@ def test_fetch_manual_closed_window_exits_1(monkeypatch: pytest.MonkeyPatch) -> 
     assert len(calls) == 1
 
 
+def test_fetch_manual_window_wait_timeout_keeps_the_json_error_schema(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A window that times out or closes still answers --json with the error payload."""
+    monkeypatch.delenv("POLYFETCH_PROXY", raising=False)
+    calls = _blocked_then_ok(monkeypatch)
+    session = _FakeTakeoverSession(wait_error=pw_sync.TimeoutError("Timeout 30000ms exceeded."))
+    _patch_takeover(monkeypatch, session)
+
+    result = runner.invoke(
+        app, ["fetch", "https://x.test", "--manual", "--json", "--wait-for-function", "ok"]
+    )
+
+    assert result.exit_code == 1
+    payload = json.loads(result.stdout)
+    assert payload["message"].startswith("manual takeover failed: Timeout 30000ms exceeded.")
+    assert len(calls) == 1
+
+
+def test_fetch_manual_retry_keeps_block_internal(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("POLYFETCH_PROXY", raising=False)
+    calls = _blocked_then_ok(monkeypatch)
+    _patch_takeover(monkeypatch, _FakeTakeoverSession())
+
+    result = runner.invoke(app, ["fetch", "https://x.test", "--manual", "--block-internal"], "\n")
+
+    assert result.exit_code == 0, result.output
+    assert calls[1]["render"].block_internal is True
+
+
 def test_fetch_manual_failed_retry_exits_1(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("POLYFETCH_PROXY", raising=False)
     calls: list[dict[str, Any]] = []
@@ -2382,7 +2412,7 @@ def test_fetch_manual_refused_combinations(
     result = runner.invoke(app, ["fetch", "https://x.test", "--manual", *extra], "\n")
 
     assert result.exit_code == 2, result.output
-    assert "--manual" in result.output
+    assert "manual" in result.output  # Rich styles "--manual" itself in CI
     assert captured == {}
     assert seen == {}
 
