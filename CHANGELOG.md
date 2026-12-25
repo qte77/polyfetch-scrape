@@ -13,6 +13,24 @@ Per-PR changes are staged as [scriv](https://scriv.readthedocs.io/) fragments in
 
 <!-- scriv-insert-here -->
 
+## [0.18.0] - 2026-12-25
+
+### Added
+
+- `polyfetch fetch --read-only` and `--block-internal` set the browser tier's existing
+  `read_only` and `block_internal` guards from the command line. Combinations they
+  contradict are usage errors (exit 2) before anything is fetched: either flag when the
+  tier range excludes patchright (as with `--browser-arg`); `--read-only` with a
+  method other than GET or HEAD, or with a request body; `--block-internal` with `--proxy`
+  (or `POLYFETCH_PROXY`), or with a proxy or WebRTC policy flag in `--browser-arg`.
+  ([#311](https://github.com/qte77/polyfetch-scrape/issues/311))
+
+- `polyfetch fetch --manual` ([#59](https://github.com/qte77/polyfetch-scrape/issues/59)): when the last tier ends on a block (a `403`) or a suspected challenge page, opens a headed window so a person can pass it (Enter, or `--wait-for-function`), then retries once, headed, on the patchright tier with that session. The window uses the request's emulation, `--storage-state` and `--block-internal`; the session stays in a temporary directory that is deleted after the retry, and the prompt goes to stderr. A usage error (exit `2`) with a tier range ending below patchright, a non-GET method or a request body, `--archive-fallback`, `--read-only`, `--proxy` (or `POLYFETCH_PROXY`) or `--browser-arg`. CLI-only: `fetch()` still never waits on a person.
+
+### Changed
+
+- `render_session(device=...)` is typed to accept a custom device mapping as well as a preset name, as `RenderOptions(device=...)` already does at runtime.
+
 ## [0.17.2] - 2026-12-23
 
 ### Security
