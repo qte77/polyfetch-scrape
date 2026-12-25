@@ -134,7 +134,7 @@ class RenderSession:
         *,
         wait_until: WaitUntil = "domcontentloaded",
         timeout: float = 30.0,
-        device: str | None = None,
+        device: str | Mapping[str, Any] | None = None,
         viewport: tuple[int, int] | None = None,
         color_scheme: ColorScheme | None = None,
         user_agent: str | None = None,
