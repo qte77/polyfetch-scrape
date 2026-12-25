@@ -37,6 +37,7 @@ from polyfetch_scrape._backends.patchright_backend import (
     context_kwargs,
     finalize_network_capture,
     launch_chromium,
+    launch_persistent_chromium,
     navigation_failure,
     proxy_for,
     validate_storage_state,
@@ -117,6 +118,13 @@ class RenderSession:
     the session (#240 b, #355), and keeps WebRTC off UDP outside that proxy (#443); it
     composes with ``read_only``. Scope: ``RenderOptions.block_internal``.
 
+    ``user_data_dir`` keeps a Chromium profile in that directory across runs (#292), so a
+    site that rotates its session tokens keeps working where a saved storage state goes
+    stale. The profile holds credentials for every site used in it: keep the directory
+    private. One run per profile at a time. It refuses ``storage_state`` (the profile is the
+    state), and ``read_only`` and ``block_internal``: a service worker kept in the profile
+    from an earlier run would get past their guards.
+
     Use as a context manager::
 
         with render_session(url) as s:
@@ -151,9 +159,19 @@ class RenderSession:
         capture_network: bool = False,
         read_only: bool = False,
         block_internal: bool = False,
+        user_data_dir: str | Path | None = None,
     ) -> None:
         if not (math.isfinite(timeout) and timeout >= 0):  # as fetch() checks it (#424)
             raise FetchError(f"timeout must be finite and 0 or more, got {timeout}")
+        if user_data_dir is not None:
+            for name, value in (
+                ("storage_state", storage_state is not None),
+                ("read_only", read_only),
+                ("block_internal", block_internal),
+            ):
+                if value:
+                    raise ValueError(f"user_data_dir cannot be combined with {name}")
+        self._user_data_dir = user_data_dir
         self._url = url
         self._wait_until = wait_until
         self._timeout_ms = int(timeout * 1000)
@@ -208,16 +226,23 @@ class RenderSession:
 
     def _open(self) -> None:
         proxy_server = self._proxy.enter_context(proxy_for(self._opts))
-        self._browser = launch_chromium(self._pw, self._opts)
-        self._context = self._browser.new_context(
-            **context_kwargs(self._pw, self._opts, proxy_server)
-        )
+        ctx_kwargs = context_kwargs(self._pw, self._opts, proxy_server)
+        if self._user_data_dir is not None:
+            # Closing a persistent context closes its browser, so _browser stays None.
+            self._context = launch_persistent_chromium(
+                self._pw, self._opts, self._user_data_dir, ctx_kwargs
+            )
+        else:
+            self._browser = launch_chromium(self._pw, self._opts)
+            self._context = self._browser.new_context(**ctx_kwargs)
         attach_read_only_guard(self._context, self._url, self._opts)
         attach_internal_guard(self._context, self._opts)
         apply_cookies(self._context, self._opts)
         if self._opts.extra_http_headers:
             self._context.set_extra_http_headers(dict(self._opts.extra_http_headers))
-        self.page = self._context.new_page()
+        # A persistent context opens on about:blank; reuse it rather than add a second tab.
+        pages: list[Any] = self._context.pages if self._user_data_dir is not None else []
+        self.page = pages[0] if pages else self._context.new_page()
         # Raw `s.page` calls (e.g. `.locator(...).click()`) otherwise fall back to Playwright's
         # own 30000ms default regardless of this session's `timeout=` (#216) — align both page-
         # level defaults so `.page` and the RenderSession convenience methods agree.

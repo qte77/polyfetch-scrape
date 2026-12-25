@@ -1213,13 +1213,22 @@ def _wait_for_person(
 def takeover(
     url: Annotated[str, typer.Argument(help="Page to open in a headed browser window.")],
     save_state: Annotated[
-        Path,
+        Path | None,
         typer.Option(
             "--save-state",
             help="Where to write the storage state (cookies + localStorage) once you are "
             "through. It is a credential: keep it private. Reuse it with `fetch --storage-state`.",
         ),
-    ],
+    ] = None,
+    profile: Annotated[
+        Path | None,
+        typer.Option(
+            "--profile",
+            help="Instead of --save-state: keep the whole browser profile in this directory, "
+            "for sites that rotate their session tokens. It holds credentials: keep it private "
+            "(chmod 700). Reuse it with `render_session(user_data_dir=...)`.",
+        ),
+    ] = None,
     wait_for_function: Annotated[
         str | None,
         typer.Option(
@@ -1241,19 +1250,26 @@ def takeover(
     """Open a headed window, let a person pass a bot check, then save the session (#59).
 
     Needs a display the person can see (a desktop, X forwarding, or Xvfb with VNC); under a
-    bare ``xvfb-run`` nobody can see the window. Nothing is saved on failure.
+    bare ``xvfb-run`` nobody can see the window. A state file is not written on failure.
     """
+    if (save_state is None) == (profile is None):
+        raise typer.BadParameter("use one of --save-state or --profile")
     try:
-        with render_session(url, headless=False, timeout=timeout) as session:
+        with render_session(url, headless=False, timeout=timeout, user_data_dir=profile) as session:
             _wait_for_person(session, wait_for_function)
-            session.save_storage_state(save_state)
+            if save_state is not None:
+                session.save_storage_state(save_state)
     except FetchError as exc:
         _exit_fetch_error(url, exc, json_output=False)
     except (PwError, OSError) as exc:
         first_line = (str(exc).strip().splitlines() or [repr(exc)])[0]
-        typer.echo(f"takeover failed, nothing saved: {first_line}", err=True)
+        saved = "" if profile is not None else ", nothing saved"  # a profile keeps what it got
+        typer.echo(f"takeover failed{saved}: {first_line}", err=True)
         raise typer.Exit(1) from exc
-    typer.echo(f"saved storage state to {save_state}")
+    if save_state is not None:
+        typer.echo(f"saved storage state to {save_state}")
+    else:
+        typer.echo(f"session kept in profile {profile}")
 
 
 # --------------------------------------------------------------------------- #

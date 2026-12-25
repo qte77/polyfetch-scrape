@@ -1883,6 +1883,38 @@ def test_takeover_unwritable_state_path_exits_1_without_traceback(
     assert "saved storage state" not in result.output
 
 
+def test_takeover_profile_keeps_the_session_in_the_profile(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#292: --profile hands render_session a profile dir; no state file is written."""
+    session = _FakeTakeoverSession()
+    seen = _patch_takeover(monkeypatch, session)
+    profile = tmp_path / "profile"
+
+    result = runner.invoke(
+        app, ["takeover", "https://example.com", "--profile", str(profile)], "\n"
+    )
+
+    assert result.exit_code == 0
+    assert seen["kwargs"]["user_data_dir"] == profile
+    assert seen["kwargs"]["headless"] is False
+    assert session.calls == []
+    assert str(profile) in result.output
+
+
+@pytest.mark.parametrize("extra", [[], ["--save-state", "s.json", "--profile", "p"]])
+def test_takeover_needs_exactly_one_of_save_state_and_profile(
+    monkeypatch: pytest.MonkeyPatch, extra: list[str]
+) -> None:
+    seen = _patch_takeover(monkeypatch, _FakeTakeoverSession())
+
+    result = runner.invoke(app, ["takeover", "https://example.com", *extra], "\n")
+
+    assert result.exit_code == 2
+    assert "profile" in result.output  # Rich styles "--profile" itself in CI
+    assert seen == {}
+
+
 # --- --proxy / POLYFETCH_PROXY (#228) -------------------------------------------------
 
 

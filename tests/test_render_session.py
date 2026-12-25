@@ -800,3 +800,80 @@ def test_fingerprint_report_after_close_raises(monkeypatch: pytest.MonkeyPatch) 
 
     with pytest.raises(FetchError, match="closed"):
         s.fingerprint_report()
+
+
+# --------------------------------------------------------------------------- #
+# #292: user_data_dir keeps a Chromium profile across runs via a persistent context.
+# --------------------------------------------------------------------------- #
+
+
+def _persistent_chain(monkeypatch: pytest.MonkeyPatch) -> tuple[MagicMock, MagicMock, MagicMock]:
+    """Wire launch_persistent_context; it opens on one about:blank page. Returns (page, ctx, pw)."""
+    page, context, _browser, pw = _make_session_chain(monkeypatch)
+    context.pages = [page]
+    pw.chromium.launch_persistent_context.return_value = context
+    return page, context, pw
+
+
+def test_user_data_dir_launches_a_persistent_context(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    page, context, pw = _persistent_chain(monkeypatch)
+
+    with render_session(
+        "https://example.com", user_data_dir=tmp_path / "p", device="iPhone 13"
+    ) as s:
+        assert s.page is page
+
+    args, kwargs = pw.chromium.launch_persistent_context.call_args
+    assert args == (str(tmp_path / "p"),)
+    assert kwargs["headless"] is True
+    assert kwargs["user_agent"] == "UA-iphone"
+    assert "default_browser_type" not in kwargs  # launch_persistent_context has no such kwarg
+    pw.chromium.launch.assert_not_called()
+    context.new_page.assert_not_called()  # the about:blank page is reused, no extra tab
+    context.close.assert_called_once()
+    pw.stop.assert_called_once()
+
+
+def test_user_data_dir_opens_a_page_when_the_context_has_none(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    page, context, _pw = _persistent_chain(monkeypatch)
+    context.pages = []
+
+    with render_session("https://example.com", user_data_dir=tmp_path) as s:
+        assert s.page is page
+
+    context.new_page.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    ("extra", "word"),
+    [
+        ({"storage_state": {"cookies": [], "origins": []}}, "storage_state"),
+        ({"read_only": True}, "read_only"),
+        ({"block_internal": True}, "block_internal"),
+    ],
+)
+def test_user_data_dir_refuses_options_a_profile_cannot_honour(
+    tmp_path: Path, extra: dict[str, Any], word: str
+) -> None:
+    with pytest.raises(ValueError, match=word):
+        render_session("https://example.com", user_data_dir=tmp_path, **extra)
+
+
+def test_user_data_dir_launch_failure_keeps_the_start_failure_message(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Patchright's own "profile is already in use" text passes through the shared mapping."""
+    _page, _context, pw = _persistent_chain(monkeypatch)
+    pw.chromium.launch_persistent_context.side_effect = pw_sync.Error(
+        "BrowserType.launch_persistent_context: Failed to launch: the profile is already in use"
+        " by another instance of Chromium.\nBrowser logs: ..."
+    )
+
+    with pytest.raises(FetchError, match=r"failed to start \(.*already in use"):
+        render_session("https://example.com", user_data_dir=tmp_path).__enter__()
+
+    pw.stop.assert_called_once()
