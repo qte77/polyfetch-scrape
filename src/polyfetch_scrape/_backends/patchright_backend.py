@@ -137,14 +137,38 @@ def launch_chromium(pw: Any, opts: RenderOptions, *, proxied: bool = False) -> A
     try:
         return pw.chromium.launch(**_launch_kwargs(opts, proxied=proxied))
     except PwError as exc:
-        if is_no_display_error(exc):
-            raise FetchError(_NO_DISPLAY_MSG) from exc
-        first_line = (str(exc).strip().splitlines() or [repr(exc)])[0]
-        raise FetchError(
-            f"patchright: Chromium failed to start ({first_line}); "
-            "if the browser is missing, run `polyfetch doctor --fix`; "
-            "otherwise a memory or address-space limit may have stopped it"
-        ) from exc
+        raise _launch_error(exc) from exc
+
+
+def launch_persistent_chromium(
+    pw: Any, opts: RenderOptions, user_data_dir: str | Path, ctx_kwargs: Mapping[str, Any]
+) -> Any:
+    """Launch Chromium on a profile directory kept across runs; returns its context (#292).
+
+    ``launch_persistent_context`` takes the launch and context keywords in one call, but
+    not ``default_browser_type`` (a device preset carries it), so that one is dropped. A
+    failure maps like ``launch_chromium``'s. Patchright's own "profile is already in use"
+    text, for a second run on the same profile, should come through in its first line
+    (read from the driver source, not observed).
+    """
+    kwargs = {k: v for k, v in ctx_kwargs.items() if k != "default_browser_type"}
+    try:
+        return pw.chromium.launch_persistent_context(
+            str(user_data_dir), **_launch_kwargs(opts), **kwargs
+        )
+    except PwError as exc:
+        raise _launch_error(exc) from exc
+
+
+def _launch_error(exc: PwError) -> FetchError:
+    if is_no_display_error(exc):
+        return FetchError(_NO_DISPLAY_MSG)
+    first_line = (str(exc).strip().splitlines() or [repr(exc)])[0]
+    return FetchError(
+        f"patchright: Chromium failed to start ({first_line}); "
+        "if the browser is missing, run `polyfetch doctor --fix`; "
+        "otherwise a memory or address-space limit may have stopped it"
+    )
 
 
 _NO_DISPLAY_MSG = (

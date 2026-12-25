@@ -322,6 +322,12 @@ class _SessionFixtureHandler(http.server.BaseHTTPRequestHandler):
                 "<html><body>cookie set</body></html>", set_cookie="session=abc123; Path=/"
             )
             return
+        if self.path == "/set-lasting-cookie":  # an expiry, so it outlives a browser restart
+            self._respond(
+                "<html><body>cookie set</body></html>",
+                set_cookie="lasting=def456; Path=/; Max-Age=3600",
+            )
+            return
         cookie_header = self.headers.get("Cookie", "(none)")
         extra = ";".join(f"{k}={v}" for k, v in self.headers.items() if k.lower().startswith("x-"))
         body = f"<html><body>cookie:{cookie_header}|headers:{extra}</body></html>"
@@ -368,6 +374,17 @@ def test_render_session_storage_state_save_resume_round_trip(
     with render_session(f"{local_fixture_server}/echo", storage_state=str(state_path)) as s2:
         content = s2.page.content()
     assert "cookie:session=abc123" in content
+
+
+def test_render_session_profile_keeps_a_cookie_across_runs(tmp_path, local_fixture_server) -> None:
+    """#292: a cookie set in one run on a user_data_dir is sent in the next, no state file."""
+    profile = tmp_path / "p"
+    with render_session(f"{local_fixture_server}/set-lasting-cookie", user_data_dir=profile):
+        pass
+
+    with render_session(f"{local_fixture_server}/echo", user_data_dir=profile) as s:
+        content = s.page.content()
+    assert "cookie:lasting=def456|" in content
 
 
 def test_render_session_cookies_seed_a_direct_session(local_fixture_server) -> None:
