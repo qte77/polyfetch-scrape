@@ -1902,7 +1902,9 @@ def test_takeover_profile_keeps_the_session_in_the_profile(
     assert str(profile) in result.output
 
 
-@pytest.mark.parametrize("extra", [[], ["--save-state", "s.json", "--profile", "p"]])
+@pytest.mark.parametrize(
+    "extra", [[], ["--save-state", "s.json", "--profile", "p"], ["--profile", ""]]
+)
 def test_takeover_needs_exactly_one_of_save_state_and_profile(
     monkeypatch: pytest.MonkeyPatch, extra: list[str]
 ) -> None:

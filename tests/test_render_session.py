@@ -863,6 +863,12 @@ def test_user_data_dir_refuses_options_a_profile_cannot_honour(
         render_session("https://example.com", user_data_dir=tmp_path, **extra)
 
 
+def test_user_data_dir_refuses_an_empty_path() -> None:
+    # Patchright turns "" into a throwaway profile, so nothing would persist.
+    with pytest.raises(ValueError, match="empty"):
+        render_session("https://example.com", user_data_dir="")
+
+
 def test_user_data_dir_launch_failure_keeps_the_start_failure_message(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

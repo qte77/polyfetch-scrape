@@ -164,6 +164,8 @@ class RenderSession:
         if not (math.isfinite(timeout) and timeout >= 0):  # as fetch() checks it (#424)
             raise FetchError(f"timeout must be finite and 0 or more, got {timeout}")
         if user_data_dir is not None:
+            if not str(user_data_dir):  # Patchright would use a throwaway profile
+                raise ValueError("user_data_dir cannot be empty")
             for name, value in (
                 ("storage_state", storage_state is not None),
                 ("read_only", read_only),

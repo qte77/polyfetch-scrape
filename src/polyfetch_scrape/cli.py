@@ -1221,7 +1221,7 @@ def takeover(
         ),
     ] = None,
     profile: Annotated[
-        Path | None,
+        str | None,  # not Path: Path("") is ".", which would hide an empty value
         typer.Option(
             "--profile",
             help="Instead of --save-state: keep the whole browser profile in this directory, "
@@ -1254,8 +1254,13 @@ def takeover(
     """
     if (save_state is None) == (profile is None):
         raise typer.BadParameter("use one of --save-state or --profile")
+    if profile == "":
+        raise typer.BadParameter("the profile directory cannot be empty")
+    user_data_dir = Path(profile) if profile is not None else None
     try:
-        with render_session(url, headless=False, timeout=timeout, user_data_dir=profile) as session:
+        with render_session(
+            url, headless=False, timeout=timeout, user_data_dir=user_data_dir
+        ) as session:
             _wait_for_person(session, wait_for_function)
             if save_state is not None:
                 session.save_storage_state(save_state)
