@@ -495,6 +495,8 @@ CLI: `polyfetch fetch <url> --archive-fallback` calls it when every tier fails, 
 
 `polyfetch takeover URL --save-state FILE [--wait-for-function JS] [--timeout 300]` — opens `URL` in a headed `render_session`, waits for a person to pass the check (Enter at the prompt, or `JS` turning truthy), then calls `save_storage_state(FILE)` and prints `saved storage state to FILE`. Exits `1` and saves nothing on a `FetchError` (including the no-display one), a wait timeout, a closed browser, or end of input at the prompt. The prompt names `$DISPLAY`. On success it overwrites an existing `FILE` without asking; a failed write (an `OSError`, also exit `1`) can leave it truncated, since Playwright writes in place. `--timeout` covers navigation and `--wait-for-function`, not the Enter prompt. `fetch()` never waits on a person: this is CLI-only, with no Python equivalent beyond `render_session` + `save_storage_state`. The file is a credential (see [USING.md](../USING.md#bot-checks-and-challenges)); it is not chmod-ed ([#59](https://github.com/qte77/polyfetch-scrape/issues/59)).
 
+`polyfetch fetch URL --manual` — the same takeover, started by `fetch` when the last (patchright) tier ends on a block or challenge: a headed `render_session` with the request's emulation, start state and `block_internal`, then one headed retry with `tier="patchright"` and the saved state, which lives in a temporary directory deleted afterwards. Prompts on stderr. CLI-only, like `takeover`; flags, exit codes and usage errors in [USING.md](../USING.md#bot-checks-and-challenges).
+
 ## Logging
 
 The library logs tier escalations on the `polyfetch_scrape` logger (silent by default via a `NullHandler`) — configure logging in your app to observe which tier each request escalated through.

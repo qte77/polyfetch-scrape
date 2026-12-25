@@ -83,7 +83,7 @@ For how the estate consumes this substrate across repos — and the promotion ru
   (an empty body or a challenge page is deterministic, not transient) and fires the same way on a pinned `--tier`.
 - **Browser-tier controls stay on the browser tier.** `RenderOptions` (wait strategies, screenshots) is
   a no-op on the httpx / curl_cffi tiers; screenshots require the patchright tier.
-- **`fetch()` never waits on a person.** Manual takeover is CLI-only (`polyfetch takeover`); the library
+- **`fetch()` never waits on a person.** Manual takeover is CLI-only (`polyfetch takeover`, `fetch --manual`); the library
   call stays non-interactive.
 - **Core is horizontal.** Domain API wrappers and content extraction live in downstream packages that
   consume `fetch()`; `contrib/` extras are unsupported and never imported by core.
