@@ -3,9 +3,10 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from enum import StrEnum
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
@@ -14,6 +15,7 @@ from typing import Annotated, Any, NoReturn, cast
 import typer
 from patchright.sync_api import Error as PwError
 
+from polyfetch_scrape._backends import FingerprintBlock
 from polyfetch_scrape._backends.patchright_backend import available_devices, is_no_display_error
 from polyfetch_scrape._platform import MUSL_UNSUPPORTED_MSG, is_musl
 from polyfetch_scrape.client import DEFAULT_MAX_BYTES, Browser, Tier, fetch
@@ -310,6 +312,40 @@ def _check_safety_flags(
         )
 
 
+def _check_manual(
+    *,
+    archive_fallback: bool,
+    read_only: bool,
+    method: str,
+    has_body: bool,
+    proxied: bool,
+    browser_args: bool,
+    top_tier: Tier,
+) -> None:
+    """Refuse a ``--manual`` the request contradicts, before any fetch (#59)."""
+    if top_tier != "patchright":
+        raise typer.BadParameter(
+            f"--manual retries on the patchright tier, but the tier range ends at {top_tier}"
+        )
+    if method.upper() != "GET" or has_body:
+        raise typer.BadParameter(
+            "--manual works only for a GET without a request body: the browser tier sends "
+            "nothing else"
+        )
+    if archive_fallback:
+        raise typer.BadParameter("--manual and --archive-fallback are both last resorts; pick one")
+    if read_only:
+        raise typer.BadParameter(
+            "--read-only cannot guard the --manual window, where a person may need to submit "
+            "the check; use one or the other"
+        )
+    if proxied or browser_args:
+        raise typer.BadParameter(
+            "the --manual window cannot take --proxy (or POLYFETCH_PROXY) or --browser-arg, "
+            "so it would reach the site around them; use one or the other"
+        )
+
+
 _TIMEOUT_HELP = (
     "Seconds per request: the whole transfer on httpx/curl_cffi, each browser step on "
     "patchright. 0 = no limit."
@@ -448,6 +484,16 @@ def fetch_cmd(
             "--browser-arg.",
         ),
     ] = False,
+    manual: Annotated[
+        bool,
+        typer.Option(
+            "--manual",
+            help="When the last tier ends on a block or challenge, open a headed browser "
+            "window so a person can pass it (Enter, or --wait-for-function), then retry once "
+            "on patchright with that session. Needs a display a person can see. GET only; "
+            "not with --archive-fallback, --read-only, --proxy or --browser-arg.",
+        ),
+    ] = False,
     tier: Annotated[
         _TierChoice | None,
         typer.Option(
@@ -571,6 +617,16 @@ def fetch_cmd(
     _check_jsonld(jsonld, json_output=json_output, in_memory=output is None and not show_body)
     policy = RetryPolicy(max_attempts=max_attempts)
     body_json, body_content = _resolve_body(json_body, data)
+    if manual:
+        _check_manual(
+            archive_fallback=archive_fallback,
+            read_only=read_only,
+            method=method,
+            has_body=body_json is not None or body_content is not None,
+            proxied=proxy is not None,
+            browser_args=bool(browser_arg),
+            top_tier=_as_tier(tier) or _as_tier(max_tier) or "patchright",
+        )
     if archive_fallback:
         _check_archive_fallback(
             url,
@@ -606,35 +662,38 @@ def fetch_cmd(
         block_internal=block_internal,
     )
     _ensure_output_dirs(screenshot_out, video_out, har_out)
-    archive_fields: dict[str, str] = {}
+    archive_fields: dict[str, str] = {}  # #332: empty unless served from the archive
+    fetch_kwargs: dict[str, Any] = {
+        "method": method,
+        "timeout": timeout,
+        "retry": policy,
+        "browser": _as_browser(browser),
+        "tier": _as_tier(tier),
+        "min_tier": _as_tier(min_tier),
+        "max_tier": _as_tier(max_tier),
+        "etag": etag,
+        "last_modified": if_modified_since,
+        "json": body_json,
+        "content": body_content,
+        "render": render,
+        "stream_to": output,
+        "follow_redirects": follow,
+        "max_redirects": max_redirects,
+        "max_bytes": max_bytes,
+        "proxy": proxy,
+    }
     try:
-        resp = fetch(
-            url,
-            method=method,
-            timeout=timeout,
-            retry=policy,
-            browser=_as_browser(browser),
-            tier=_as_tier(tier),
-            min_tier=_as_tier(min_tier),
-            max_tier=_as_tier(max_tier),
-            etag=etag,
-            last_modified=if_modified_since,
-            json=body_json,
-            content=body_content,
-            render=render,
-            stream_to=output,
-            follow_redirects=follow,
-            max_redirects=max_redirects,
-            max_bytes=max_bytes,
-            proxy=proxy,
-        )
+        resp = fetch(url, **fetch_kwargs)
     except ValueError as exc:  # bad argument (e.g. unknown device preset) — not a fetch failure
         raise typer.BadParameter(str(exc)) from exc
     except FetchError as exc:
-        if not archive_fallback or isinstance(exc, _NOT_ARCHIVABLE):
-            _exit_fetch_error(url, exc, json_output=json_output)
-        resp, archive_fields = _archived_or_exit(
-            url, exc, json_output=json_output, timeout=timeout, output=output
+        resp, archive_fields = _recover_or_exit(
+            url,
+            exc,
+            fetch_kwargs,
+            manual=manual,
+            archive_fallback=archive_fallback,
+            json_output=json_output,
         )
 
     _emit_fetch_result(
@@ -687,6 +746,76 @@ def _archived_or_exit(
     # Always, on stderr: with --show-body the body on stdout carries no other provenance.
     typer.echo(f"served from the Wayback capture of {capture.archived_at}: {capture.url}", err=True)
     return resp, {"url": url, "archived_at": capture.archived_at, "archive_url": capture.url}
+
+
+def _recover_or_exit(
+    url: str,
+    exc: FetchError,
+    fetch_kwargs: dict[str, Any],
+    *,
+    manual: bool,
+    archive_fallback: bool,
+    json_output: bool,
+) -> tuple[Response, dict[str, str]]:
+    """The fetch failed: a manual takeover on a block, the archive, or exit 1 with the error."""
+    if manual and isinstance(exc, FingerprintBlock):
+        return _manual_retry(url, exc, fetch_kwargs, json_output=json_output), {}
+    if archive_fallback and not isinstance(exc, _NOT_ARCHIVABLE):
+        return _archived_or_exit(
+            url,
+            exc,
+            json_output=json_output,
+            timeout=fetch_kwargs["timeout"],
+            output=fetch_kwargs["stream_to"],
+        )
+    _exit_fetch_error(url, exc, json_output=json_output)
+
+
+def _manual_retry(
+    url: str, exc: FetchError, fetch_kwargs: dict[str, Any], *, json_output: bool
+) -> Response:
+    """The last tier ended on a block: a person passes it in a headed window, then one
+    headed patchright retry with that session (#59).
+
+    The window gets the request's emulation, start state and ``block_internal``, so the
+    person earns the session for the identity the retry shows. The saved state is a
+    credential: it lives in a private temp dir that is removed once the retry is done.
+    """
+    render: RenderOptions = fetch_kwargs["render"]
+    typer.echo(f"{exc}\nopening a browser window for a manual takeover", err=True)
+    with tempfile.TemporaryDirectory(prefix="polyfetch-manual-") as tmp:
+        state = Path(tmp) / "storage_state.json"
+        try:
+            with render_session(
+                url,
+                headless=False,
+                timeout=fetch_kwargs["timeout"],
+                device=render.device,
+                viewport=render.viewport,
+                color_scheme=render.color_scheme,
+                user_agent=render.user_agent,
+                locale=render.locale,
+                storage_state=render.storage_state,
+                block_internal=render.block_internal,
+            ) as session:
+                _wait_for_person(session, render.wait_for_function, err=True)
+                session.save_storage_state(state)
+        except FetchError as takeover_exc:
+            _exit_fetch_error(url, takeover_exc, json_output=json_output)
+        except (PwError, OSError) as takeover_exc:
+            first_line = (str(takeover_exc).strip().splitlines() or [repr(takeover_exc)])[0]
+            typer.echo(f"manual takeover failed: {first_line}", err=True)
+            raise typer.Exit(1) from takeover_exc
+        retry: dict[str, Any] = fetch_kwargs | {
+            "tier": "patchright",
+            "min_tier": None,
+            "max_tier": None,
+            "render": replace(render, storage_state=state, headless=False),
+        }
+        try:
+            return fetch(url, **retry)
+        except FetchError as retry_exc:
+            _exit_fetch_error(url, retry_exc, json_output=json_output)
 
 
 def _exit_fetch_error(
@@ -1059,8 +1188,13 @@ def doctor(
     typer.echo("chromium: ok (installed)")
 
 
-def _wait_for_person(session: RenderSession, wait_for_function: str | None) -> None:
-    """Block until the person has passed the check: a JS predicate, or Enter (#59)."""
+def _wait_for_person(
+    session: RenderSession, wait_for_function: str | None, *, err: bool = False
+) -> None:
+    """Block until the person has passed the check: a JS predicate, or Enter (#59).
+
+    ``err=True`` prompts on stderr, so ``fetch --manual`` keeps stdout for its result.
+    """
     if wait_for_function is not None:
         session.wait_for_function(wait_for_function)
         return
@@ -1069,6 +1203,7 @@ def _wait_for_person(session: RenderSession, wait_for_function: str | None) -> N
         "then press Enter",
         default="",
         show_default=False,
+        err=err,
     )
 
 

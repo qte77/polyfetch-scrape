@@ -10,6 +10,7 @@ import pytest
 from patchright import sync_api as pw_sync
 from typer.testing import CliRunner
 
+from polyfetch_scrape._backends import FingerprintBlock
 from polyfetch_scrape.cli import _browsers_path, _error_payload, app
 from polyfetch_scrape.errors import AuthRequired, FetchError, GoneError, LegalBlock
 from polyfetch_scrape.response import Response
@@ -2130,3 +2131,278 @@ def test_fetch_refused_guard_combination_creates_no_output_dir(
     assert result.exit_code == 2, result.output
     assert not video_dir.exists()
     assert captured == {}
+
+
+# --------------------------------------------------------------------------- #
+# fetch --manual (#59): a block on the last tier opens the takeover window, then one retry
+# --------------------------------------------------------------------------- #
+
+
+def _blocked_then_ok(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """fetch() ends on a block the first time and succeeds on the retry."""
+    calls: list[dict[str, Any]] = []
+
+    def fake(url: str, **kwargs: Any) -> Response:
+        calls.append(kwargs)
+        if len(calls) == 1:
+            raise FingerprintBlock(f"patchright fetch failed (status=403): {url}", status=403)
+        return _ok(url=url)
+
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch", fake)
+    return calls
+
+
+def test_fetch_manual_takeover_then_headed_patchright_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("POLYFETCH_PROXY", raising=False)
+    calls = _blocked_then_ok(monkeypatch)
+    session = _FakeTakeoverSession()
+    seen = _patch_takeover(monkeypatch, session)
+
+    result = runner.invoke(app, ["fetch", "https://x.test", "--manual", "--json"], "\n")
+
+    assert result.exit_code == 0, result.output
+    assert seen["url"] == "https://x.test"
+    assert seen["kwargs"]["headless"] is False
+    assert len(calls) == 2
+    retry = calls[1]
+    assert retry["tier"] == "patchright"
+    assert retry["min_tier"] is None
+    assert retry["max_tier"] is None
+    assert retry["render"].headless is False
+    assert [kind for kind, _ in session.calls] == ["save"]
+    assert str(retry["render"].storage_state) == session.calls[0][1]
+    # The prompt and the notice go to stderr: stdout stays one JSON document.
+    assert json.loads(result.stdout)["status"] == 200
+    assert "press Enter" in result.stderr
+
+
+def test_fetch_manual_state_file_is_gone_after_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The saved state is a credential: it lives in a temp dir removed after the retry."""
+    monkeypatch.delenv("POLYFETCH_PROXY", raising=False)
+    _blocked_then_ok(monkeypatch)
+    session = _FakeTakeoverSession()
+    _patch_takeover(monkeypatch, session)
+
+    result = runner.invoke(app, ["fetch", "https://x.test", "--manual"], "\n")
+
+    assert result.exit_code == 0, result.output
+    assert not Path(session.calls[0][1]).parent.exists()
+
+
+def test_fetch_block_without_manual_opens_no_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _blocked_then_ok(monkeypatch)
+    seen = _patch_takeover(monkeypatch, _FakeTakeoverSession())
+
+    result = runner.invoke(app, ["fetch", "https://x.test"])
+
+    assert result.exit_code == 1
+    assert "FingerprintBlock" in result.output
+    assert seen == {}
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        GoneError("gone", status=404),
+        AuthRequired("auth", status=401),
+        LegalBlock("legal", status=451),
+        FetchError("redirect blocked by the SSRF guard: x"),
+    ],
+)
+def test_fetch_manual_opens_no_window_unless_blocked(
+    monkeypatch: pytest.MonkeyPatch, error: FetchError
+) -> None:
+    """Only a block on the last tier hands over; a 404/401/451 or any other error exits 1."""
+    monkeypatch.delenv("POLYFETCH_PROXY", raising=False)
+    calls: list[dict[str, Any]] = []
+
+    def fake(url: str, **kwargs: Any) -> Response:
+        calls.append(kwargs)
+        raise error
+
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch", fake)
+    seen = _patch_takeover(monkeypatch, _FakeTakeoverSession())
+
+    result = runner.invoke(app, ["fetch", "https://x.test", "--manual"], "\n")
+
+    assert result.exit_code == 1
+    assert seen == {}
+    assert len(calls) == 1
+
+
+def test_fetch_manual_window_uses_the_request_emulation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The window shows the page as the retry will: same identity, start state and guard."""
+    monkeypatch.delenv("POLYFETCH_PROXY", raising=False)
+    _blocked_then_ok(monkeypatch)
+    seen = _patch_takeover(monkeypatch, _FakeTakeoverSession())
+    start_state = tmp_path / "start.json"
+    start_state.write_text('{"cookies": [], "origins": []}')
+
+    result = runner.invoke(
+        app,
+        [
+            "fetch",
+            "https://x.test",
+            "--manual",
+            "--user-agent",
+            "UA/1",
+            "--locale",
+            "de-DE",
+            "--color-scheme",
+            "dark",
+            "--viewport",
+            "800x600",
+            "--device-json",
+            '{"viewport": {"width": 390, "height": 844}}',
+            "--storage-state",
+            str(start_state),
+            "--block-internal",
+            "--timeout",
+            "45",
+        ],
+        "\n",
+    )
+
+    assert result.exit_code == 0, result.output
+    kwargs = seen["kwargs"]
+    assert kwargs["user_agent"] == "UA/1"
+    assert kwargs["locale"] == "de-DE"
+    assert kwargs["color_scheme"] == "dark"
+    assert kwargs["viewport"] == (800, 600)
+    assert kwargs["device"] == {"viewport": {"width": 390, "height": 844}}
+    assert kwargs["storage_state"] == start_state
+    assert kwargs["block_internal"] is True
+    assert kwargs["timeout"] == 45
+
+
+def test_fetch_manual_wait_for_function_reads_no_stdin(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("POLYFETCH_PROXY", raising=False)
+    calls = _blocked_then_ok(monkeypatch)
+    session = _FakeTakeoverSession()
+    _patch_takeover(monkeypatch, session)
+
+    result = runner.invoke(
+        app, ["fetch", "https://x.test", "--manual", "--wait-for-function", "window.ok"]
+    )  # no input: a stdin read would hit EOF and abort
+
+    assert result.exit_code == 0, result.output
+    assert [kind for kind, _ in session.calls] == ["wait", "save"]
+    assert session.calls[0] == ("wait", "window.ok")
+    assert calls[1]["render"].wait_for_function == "window.ok"
+
+
+def test_fetch_manual_eof_at_the_prompt_does_not_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("POLYFETCH_PROXY", raising=False)
+    calls = _blocked_then_ok(monkeypatch)
+    session = _FakeTakeoverSession()
+    _patch_takeover(monkeypatch, session)
+
+    result = runner.invoke(app, ["fetch", "https://x.test", "--manual"], "")
+
+    assert result.exit_code != 0
+    assert session.calls == []
+    assert len(calls) == 1
+
+
+def test_fetch_manual_window_fetch_error_exits_1_in_json(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No display: the launch's FetchError is reported like any fetch error, no retry."""
+    monkeypatch.delenv("POLYFETCH_PROXY", raising=False)
+    calls = _blocked_then_ok(monkeypatch)
+
+    def no_display(url: str, **kwargs: Any) -> _FakeTakeoverSession:
+        raise FetchError("patchright: a headed launch needs a display, and none is available")
+
+    monkeypatch.setattr("polyfetch_scrape.cli.render_session", no_display)
+
+    result = runner.invoke(app, ["fetch", "https://x.test", "--manual", "--json"], "\n")
+
+    assert result.exit_code == 1
+    assert "needs a display" in json.loads(result.stdout)["message"]
+    assert len(calls) == 1
+
+
+def test_fetch_manual_closed_window_exits_1(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("POLYFETCH_PROXY", raising=False)
+    calls = _blocked_then_ok(monkeypatch)
+    session = _FakeTakeoverSession(save_error=pw_sync.Error("Target page has been closed"))
+    _patch_takeover(monkeypatch, session)
+
+    result = runner.invoke(app, ["fetch", "https://x.test", "--manual"], "\n")
+
+    assert result.exit_code == 1
+    assert "manual takeover failed" in result.output
+    assert "Target page has been closed" in result.output
+    assert len(calls) == 1
+
+
+def test_fetch_manual_failed_retry_exits_1(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("POLYFETCH_PROXY", raising=False)
+    calls: list[dict[str, Any]] = []
+
+    def fake(url: str, **kwargs: Any) -> Response:
+        calls.append(kwargs)
+        raise FingerprintBlock(f"blocked try {len(calls)}: {url}", status=403)
+
+    monkeypatch.setattr("polyfetch_scrape.cli.fetch", fake)
+    _patch_takeover(monkeypatch, _FakeTakeoverSession())
+
+    result = runner.invoke(app, ["fetch", "https://x.test", "--manual"], "\n")
+
+    assert result.exit_code == 1
+    assert "blocked try 2" in result.output
+    assert len(calls) == 2  # one retry, never a loop
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--archive-fallback"],
+        ["--tier", "httpx"],
+        ["--max-tier", "curl_cffi"],
+        ["--method", "POST"],
+        ["--method", "HEAD"],
+        ["--data", "x"],
+        ["--read-only"],
+        ["--proxy", "http://p.test:8080"],
+        ["--browser-arg=--lang=de"],
+    ],
+)
+def test_fetch_manual_refused_combinations(
+    monkeypatch: pytest.MonkeyPatch, extra: list[str]
+) -> None:
+    monkeypatch.delenv("POLYFETCH_PROXY", raising=False)
+    captured = _capture_fetch(monkeypatch)
+    seen = _patch_takeover(monkeypatch, _FakeTakeoverSession())
+
+    result = runner.invoke(app, ["fetch", "https://x.test", "--manual", *extra], "\n")
+
+    assert result.exit_code == 2, result.output
+    assert "--manual" in result.output
+    assert captured == {}
+    assert seen == {}
+
+
+def test_fetch_manual_refused_with_proxy_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("POLYFETCH_PROXY", "http://u:s3cret@p.test:8080")
+    captured = _capture_fetch(monkeypatch)
+
+    result = runner.invoke(app, ["fetch", "https://x.test", "--manual"], "\n")
+
+    assert result.exit_code == 2, result.output
+    assert "s3cret" not in result.output
+    assert captured == {}
+
+
+def test_fetch_manual_accepts_tier_patchright(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("POLYFETCH_PROXY", raising=False)
+    captured = _capture_fetch(monkeypatch)
+
+    result = runner.invoke(app, ["fetch", "https://x.test", "--manual", "--tier", "patchright"])
+
+    assert result.exit_code == 0, result.output
+    assert captured["tier"] == "patchright"
