@@ -147,8 +147,9 @@ def launch_persistent_chromium(
 
     ``launch_persistent_context`` takes the launch and context keywords in one call, but
     not ``default_browser_type`` (a device preset carries it), so that one is dropped. A
-    failure maps like ``launch_chromium``'s; Patchright's own "profile is already in use"
-    text, for a second run on the same profile, comes through in its first line.
+    failure maps like ``launch_chromium``'s. Patchright's own "profile is already in use"
+    text, for a second run on the same profile, should come through in its first line
+    (read from the driver source, not observed).
     """
     kwargs = {k: v for k, v in ctx_kwargs.items() if k != "default_browser_type"}
     try:
