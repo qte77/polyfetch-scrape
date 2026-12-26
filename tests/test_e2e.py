@@ -387,6 +387,25 @@ def test_render_session_profile_keeps_a_cookie_across_runs(tmp_path, local_fixtu
     assert "cookie:lasting=def456|" in content
 
 
+def test_render_session_profile_records_a_real_webm(tmp_path, local_fixture_server) -> None:
+    """#292: video recording still yields a finalized .webm on a persistent profile.
+
+    A persistent context owns its browser, so closing it tears the browser down; the
+    video path must still resolve after the with-block exits.
+    """
+    videos = tmp_path / "v"
+    with render_session(
+        f"{local_fixture_server}/echo",
+        user_data_dir=tmp_path / "p",
+        record_video_dir=str(videos),
+    ) as s:
+        pass
+    assert s.video_path is not None
+    assert s.video_path.suffix == ".webm"
+    assert s.video_path.exists()
+    assert s.video_path.stat().st_size > 0
+
+
 def test_render_session_cookies_seed_a_direct_session(local_fixture_server) -> None:
     """RenderOptions.cookies (#200): a targeted cookie, no full storage_state round trip."""
     with render_session(
