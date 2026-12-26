@@ -438,12 +438,14 @@ media_urls(html: str, base_url: str) -> list[str]
       # A page's embedded video URLs (#282), in this order: og:video / og:video:url /
       # og:video:secure_url meta content, <video src> and the <source src> tags inside a <video>,
       # then each JSON-LD VideoObject's contentUrl (via json_ld_blocks(); nested up to 32 levels).
-      # Resolved against base_url; only http/https kept (a blob:/data: player source names no
-      # file); duplicates dropped. Site-specific data-* rendition lists are not read.
+      # Resolved against the page's first <base href>, else base_url; only http/https kept (a
+      # blob:/data: player source names no file); a malformed URL is skipped; duplicates
+      # dropped. Site-specific data-* rendition lists are not read.
 har_media_urls(har: Json) -> list[str]
-      # The request URLs of a parsed HAR's (json.load) responses whose content.mimeType is
-      # video/*, application/vnd.apple.mpegurl, application/x-mpegurl or application/dash+xml
-      # (case and parameters ignored), in request order, deduplicated. Query strings are kept
+      # The http/https request URLs of a parsed HAR's (json.load) responses whose
+      # content.mimeType is video/*, application/vnd.apple.mpegurl, application/x-mpegurl,
+      # audio/mpegurl, audio/x-mpegurl or application/dash+xml (case and parameters
+      # ignored), in request order, deduplicated. Query strings are kept
       # (signed media URLs need them), so treat the result as a secret. HLS/DASH segments are
       # video/* too: take the manifest when one is listed. Malformed entries are skipped.
       # Both pure: no fetch, no download. Recipe: docs/scripting.md "Embedded video".

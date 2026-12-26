@@ -413,3 +413,34 @@ def test_har_media_urls_skips_malformed_entries() -> None:
 @pytest.mark.parametrize("har", [{}, {"log": []}, {"log": {"entries": {}}}, [], None])
 def test_har_media_urls_returns_empty_for_a_har_without_entries(har: object) -> None:
     assert har_media_urls(har) == []  # pyright: ignore[reportArgumentType]
+
+
+def test_media_urls_skips_a_malformed_url_and_keeps_the_rest() -> None:
+    html = (
+        '<video src="http://[oops"></video>'
+        '<video src="http://a\uff03b/x.mp4"></video>'
+        '<script type="application/ld+json">{"@type": "VideoObject", "contentUrl": "//["}</script>'
+        '<video src="/ok.mp4"></video>'
+    )
+
+    assert media_urls(html, _PAGE) == ["https://ex.com/ok.mp4"]
+
+
+def test_media_urls_resolves_against_the_first_base_href() -> None:
+    html = (
+        '<base target="_blank"><base href="https://cdn.ex.com/m/"><base href="/ignored/">'
+        '<video src="a.mp4"></video>'
+    )
+
+    assert media_urls(html, _PAGE) == ["https://cdn.ex.com/m/a.mp4"]
+
+
+def test_har_media_urls_keeps_only_http_urls_and_matches_audio_mpegurl() -> None:
+    har = _har(
+        ("data:video/mp4;base64,AAAA", "video/mp4"),
+        ("blob:https://ex.com/0b1c", "video/mp4"),
+        ("https://cdn.ex.com/a.m3u8", "audio/mpegurl"),
+        ("https://cdn.ex.com/b.m3u8", "audio/x-mpegurl"),
+    )
+
+    assert har_media_urls(har) == ["https://cdn.ex.com/a.m3u8", "https://cdn.ex.com/b.m3u8"]
