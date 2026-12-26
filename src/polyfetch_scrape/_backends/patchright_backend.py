@@ -802,15 +802,21 @@ def _actions_and_waits(
 ) -> "_Attempt | None":
     """Run the render actions and waits; None when they finish.
 
-    A 2xx challenge page never satisfies the caller's wait (#478): on a wait timeout the page
-    in hand is checked like any other, and a match comes back as the soft block it is.
-    Anything else re-raises the original timeout.
+    A 2xx challenge page never satisfies the caller's action or wait (#478): on a timeout the
+    page in hand is checked like any other, and a match comes back as the soft block it is.
+    Anything else, a failed read included, re-raises the original timeout; only a crashed
+    render target escapes as itself, so ``_run_page`` still retries it.
     """
     try:
         _apply_actions(page, opts.actions, timeout_ms)
         _apply_waits(page, opts, timeout_ms)
-    except PwTimeoutError:
-        body = _read_content(page, url, timeout_ms).encode("utf-8")
+    except PwTimeoutError as timeout:
+        try:
+            body = _read_content(page, url, timeout_ms).encode("utf-8")
+        except (PwError, FetchError) as read_error:
+            if isinstance(read_error, PwError) and _is_crashed_target_error(read_error):
+                raise
+            raise timeout from None
         blocked = _soft_block_attempt(status, body, _headers_of(response))
         if blocked is None:
             raise
