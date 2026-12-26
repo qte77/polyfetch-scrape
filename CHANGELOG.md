@@ -13,6 +13,25 @@ Per-PR changes are staged as [scriv](https://scriv.readthedocs.io/) fragments in
 
 <!-- scriv-insert-here -->
 
+## [0.19.0] - 2026-12-26
+
+### Added
+
+- `render_session(user_data_dir=DIR)` keeps a Chromium profile in `DIR` across runs, for sites whose single-use session tokens rotate, so a saved storage state goes stale after one run. It refuses `storage_state`, `read_only` and `block_internal` together with a profile. `polyfetch takeover URL --profile DIR` is an alternative to `--save-state` (exactly one of the two). The profile holds credentials for every site used in it: keep it private (`chmod 700`), see `USING.md` ([#292](https://github.com/qte77/polyfetch-scrape/issues/292)).
+
+- `utils.discovery.media_urls(html, base_url)` lists a page's embedded video URLs from `og:video`
+  meta tags, `<video>`/`<source>` tags and JSON-LD `VideoObject` `contentUrl`, resolved and
+  deduplicated. `utils.discovery.har_media_urls(har)` lists a HAR's video and HLS/DASH manifest
+  responses, keeping each query string. Both are pure (no fetch, no download). The "Embedded
+  video" recipe in `docs/scripting.md` now calls them instead of a hand-written parser and a `jq`
+  filter (#282).
+
+### Fixed
+
+- The `camoufox` Docker target takes an optional `github_token` build secret for `camoufox fetch`, which otherwise asks the GitHub API without a token and can hit the anonymous rate limit. CI passes its read-only job token; the secret is mounted only for that step and not kept in the image. A build without it fetches anonymously, as before ([#474](https://github.com/qte77/polyfetch-scrape/issues/474)).
+
+- Patchright tier: a challenge page served with a `2xx` status that makes a render action or wait time out (`--wait-for-selector`, `--wait-for-function`, or a scripted action such as `click`, `fill` or `wait_for_selector`) is now reported as a suspected soft block (`FingerprintBlock` on the last tier), not as a timeout, so `fetch --manual` opens its window. Any other timeout, including one where the page can't be read afterwards, raises the same timeout error as before (#478).
+
 ## [0.18.0] - 2026-12-25
 
 ### Added
