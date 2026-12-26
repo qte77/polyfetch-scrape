@@ -758,15 +758,15 @@ def _run_page(
             page.wait_for_load_state(opts.wait_until, timeout=timeout_ms)
         except PwTimeoutError as exc:
             return _Attempt(None, None, exc)
-        _apply_actions(page, opts.actions, timeout_ms)
-        _apply_waits(page, opts, timeout_ms)
+        blocked = _actions_and_waits(page, url, timeout_ms, opts, status, response)
+        if blocked is not None:
+            return blocked
 
         body = _read_content(page, url, timeout_ms).encode("utf-8")
-        all_headers = {str(k): str(v) for k, v in dict(response.all_headers()).items()}
-        content_type = all_headers.get("content-type")
-        if is_suspected_soft_block("GET", status, body, content_type, all_headers):
-            resp_headers, excerpt = bounded_diagnostics(all_headers, body)
-            return _Attempt(None, status, None, None, resp_headers, excerpt, soft_block=True)
+        all_headers = _headers_of(response)
+        blocked = _soft_block_attempt(status, body, all_headers)
+        if blocked is not None:
+            return blocked
         screenshots = {s.name: capture_screenshot(page, s.target) or b"" for s in opts.screenshots}
         return _Attempt(
             Response(
@@ -795,6 +795,40 @@ def _run_page(
         if _is_crashed_target_error(exc):
             return _Attempt(None, None, exc)
         raise
+
+
+def _actions_and_waits(
+    page: Any, url: str, timeout_ms: int, opts: RenderOptions, status: int, response: Any
+) -> "_Attempt | None":
+    """Run the render actions and waits; None when they finish.
+
+    A 2xx challenge page never satisfies the caller's wait (#478): on a wait timeout the page
+    in hand is checked like any other, and a match comes back as the soft block it is.
+    Anything else re-raises the original timeout.
+    """
+    try:
+        _apply_actions(page, opts.actions, timeout_ms)
+        _apply_waits(page, opts, timeout_ms)
+    except PwTimeoutError:
+        body = _read_content(page, url, timeout_ms).encode("utf-8")
+        blocked = _soft_block_attempt(status, body, _headers_of(response))
+        if blocked is None:
+            raise
+        return blocked
+    return None
+
+
+def _headers_of(response: Any) -> dict[str, str]:
+    """The navigation response's headers as a plain ``str`` dict."""
+    return {str(k): str(v) for k, v in dict(response.all_headers()).items()}
+
+
+def _soft_block_attempt(status: int, body: bytes, headers: dict[str, str]) -> "_Attempt | None":
+    """A soft-block ``_Attempt`` when the page reads as a challenge or empty 2xx, else None."""
+    if not is_suspected_soft_block("GET", status, body, headers.get("content-type"), headers):
+        return None
+    resp_headers, excerpt = bounded_diagnostics(headers, body)
+    return _Attempt(None, status, None, None, resp_headers, excerpt, soft_block=True)
 
 
 def _settle_for_read(page: Any, timeout_ms: int) -> None:

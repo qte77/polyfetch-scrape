@@ -3364,3 +3364,65 @@ def test_fetch_attempt_routes_the_context_through_the_caller_proxy(
 
     proxy = page._test_browser.new_context.call_args.kwargs.get("proxy")
     assert proxy == {"server": "http://proxy.test:8080"}
+
+
+# --------------------------------------------------------------------------- #
+# #478: a 2xx challenge page behind a render wait is a block, not a timeout.
+# --------------------------------------------------------------------------- #
+
+_WAIT_RENDERS = {
+    "wait_for_selector": RenderOptions(wait_for_selector="#content"),
+    "wait_for_function": RenderOptions(wait_for_function="() => window.ready"),
+    "action_wait": RenderOptions(actions=(RenderAction("wait_for_selector", selector="#c"),)),
+}
+
+
+def _time_out_waits(page: MagicMock) -> None:
+    page.wait_for_selector.side_effect = pw_sync.TimeoutError("wait never satisfied")
+    page.wait_for_function.side_effect = pw_sync.TimeoutError("wait never satisfied")
+
+
+@pytest.mark.parametrize("wait", sorted(_WAIT_RENDERS))
+def test_patchright_backend_challenge_page_behind_a_wait_timeout_is_a_block(
+    monkeypatch: pytest.MonkeyPatch, wait: str
+) -> None:
+    status, body, headers = MARKERS["imperva"]
+    page, _ = _make_pw_chain(
+        monkeypatch,
+        response_status=status,
+        response_headers={"content-type": "text/html", **headers},
+        page_content=body.decode(),
+    )
+    _time_out_waits(page)
+
+    with pytest.raises(FingerprintBlock) as excinfo:
+        patchright_backend.attempt(
+            method="GET",
+            url="https://example.com",
+            headers=None,
+            timeout=5.0,
+            policy=RetryPolicy(max_attempts=3),
+            render=_WAIT_RENDERS[wait],
+        )
+
+    assert excinfo.value.status == status
+    assert "challenge page" in str(excinfo.value)
+    assert page.goto.call_count == 1  # a block is not retried
+
+
+@pytest.mark.parametrize("wait", sorted(_WAIT_RENDERS))
+def test_patchright_backend_wait_timeout_on_an_ordinary_page_stays_a_timeout(
+    monkeypatch: pytest.MonkeyPatch, wait: str
+) -> None:
+    page, _ = _make_pw_chain(monkeypatch, page_content="<html><body>loading</body></html>")
+    _time_out_waits(page)
+
+    with pytest.raises(pw_sync.TimeoutError, match="wait never satisfied"):
+        patchright_backend.attempt(
+            method="GET",
+            url="https://example.com",
+            headers=None,
+            timeout=5.0,
+            policy=RetryPolicy(max_attempts=1),
+            render=_WAIT_RENDERS[wait],
+        )
