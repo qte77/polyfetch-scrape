@@ -405,7 +405,7 @@ exc.body_excerpt  # str | None — that response's body, truncated to 2 KB and d
 
 ## Structured-source discovery (`utils.discovery`)
 
-Semi-public helper (import by module path — `from polyfetch_scrape.utils.discovery import discover`; not re-exported from the package root). Reports the cheaper-than-HTML entrypoints a site advertises, purely at the fetch layer — `discover()` returns URLs/types only and never extracts content. `json_ld_blocks()` below is the one exception: it parses a page you already fetched.
+Semi-public helper (import by module path — `from polyfetch_scrape.utils.discovery import discover`; not re-exported from the package root). Reports the cheaper-than-HTML entrypoints a site advertises, purely at the fetch layer — `discover()` returns URLs/types only and never extracts content. `json_ld_blocks()`, `media_urls()` and `har_media_urls()` below are the exceptions: they parse a page or HAR you already have.
 
 ```python
 discover(url: str) -> DiscoveredSources
@@ -432,6 +432,24 @@ json_ld_blocks(html: str) -> list[Json]
 ```
 
 CLI: `polyfetch fetch <url> --json --jsonld` adds the result as the `jsonld` key (see [USING.md](../USING.md) "Output schema").
+
+```python
+media_urls(html: str, base_url: str) -> list[str]
+      # A page's embedded video URLs (#282), in this order: og:video / og:video:url /
+      # og:video:secure_url meta content, <video src> and the <source src> tags inside a <video>,
+      # then each JSON-LD VideoObject's contentUrl (via json_ld_blocks(); nested up to 32 levels).
+      # Resolved against base_url; only http/https kept (a blob:/data: player source names no
+      # file); duplicates dropped. Site-specific data-* rendition lists are not read.
+har_media_urls(har: Json) -> list[str]
+      # The request URLs of a parsed HAR's (json.load) responses whose content.mimeType is
+      # video/*, application/vnd.apple.mpegurl, application/x-mpegurl or application/dash+xml
+      # (case and parameters ignored), in request order, deduplicated. Query strings are kept
+      # (signed media URLs need them), so treat the result as a secret. HLS/DASH segments are
+      # video/* too: take the manifest when one is listed. Malformed entries are skipped.
+      # Both pure: no fetch, no download. Recipe: docs/scripting.md "Embedded video".
+```
+
+No CLI equivalent; the [scripting recipe](scripting.md#embedded-video-find-download-inspect) calls both.
 
 ## Robots.txt compliance helper (`utils.robots`, opt-in)
 
