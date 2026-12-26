@@ -6,7 +6,7 @@ import respx
 
 from polyfetch_scrape.errors import GoneError
 from polyfetch_scrape.response import Response
-from polyfetch_scrape.utils.discovery import discover, json_ld_blocks
+from polyfetch_scrape.utils.discovery import discover, har_media_urls, json_ld_blocks, media_urls
 
 _HTML_SHELL = b"<!doctype html><html><head></head><body>app</body></html>"
 _RESOLVER = "polyfetch_scrape.utils._ssrf._resolve"
@@ -273,3 +273,174 @@ def test_json_ld_blocks_skips_a_too_deeply_nested_block() -> None:
     )
 
     assert json_ld_blocks(html) == [{"@type": "Event"}]
+
+
+# --- media_urls / har_media_urls: a page's embedded video URLs (#282) -----------------
+
+_PAGE = "https://ex.com/watch/1"
+
+
+def test_media_urls_finds_the_three_static_forms_resolved_in_page_order() -> None:
+    html = (
+        '<meta property="og:video" content="https://cdn.ex.com/og.mp4">'
+        '<video src="/clip.mp4"><source src="clip.webm" type="video/webm"></video>'
+        '<script type="application/ld+json">{"@type": "VideoObject",'
+        ' "contentUrl": "https://cdn.ex.com/ld.m3u8?sig=abc"}</script>'
+    )
+
+    assert media_urls(html, _PAGE) == [
+        "https://cdn.ex.com/og.mp4",
+        "https://ex.com/clip.mp4",
+        "https://ex.com/watch/clip.webm",
+        "https://cdn.ex.com/ld.m3u8?sig=abc",
+    ]
+
+
+def test_media_urls_reads_the_og_video_url_variants_and_drops_duplicates() -> None:
+    html = (
+        '<meta property="og:video:secure_url" content="https://cdn.ex.com/a.mp4">'
+        '<meta property="og:video:url" content="https://cdn.ex.com/a.mp4">'
+        '<video src="https://cdn.ex.com/a.mp4"></video>'
+    )
+
+    assert media_urls(html, _PAGE) == ["https://cdn.ex.com/a.mp4"]
+
+
+def test_media_urls_ignores_source_tags_outside_a_video() -> None:
+    html = (
+        '<audio><source src="/song.mp3"></audio>'
+        '<picture><source src="/img.avif"></picture>'
+        '<video><source src="/v.mp4"></video>'
+        '<source src="/stray.mp4">'
+    )
+
+    assert media_urls(html, _PAGE) == ["https://ex.com/v.mp4"]
+
+
+def test_media_urls_skips_non_http_sources() -> None:
+    html = (
+        '<video src="blob:https://ex.com/0b1c"></video>'
+        '<video src="data:video/mp4;base64,AAAA"></video>'
+        '<video src="javascript:alert(1)"></video>'
+        '<video src="  "></video>'
+        '<video src="/ok.mp4"></video>'
+    )
+
+    assert media_urls(html, _PAGE) == ["https://ex.com/ok.mp4"]
+
+
+def test_media_urls_finds_a_video_object_nested_in_graph_or_another_object() -> None:
+    html = (
+        '<script type="application/ld+json">{"@graph": [{"@type": "WebPage"},'
+        ' {"@type": ["VideoObject", "Thing"], "contentUrl": "/g.mp4"}]}</script>'
+        '<script type="application/ld+json">{"@type": "NewsArticle",'
+        ' "video": {"@type": "VideoObject", "contentUrl": "/n.mp4"}}</script>'
+        '<script type="application/ld+json">{"@type": "ImageObject",'
+        ' "contentUrl": "/not-a-video.jpg"}</script>'
+    )
+
+    assert media_urls(html, _PAGE) == ["https://ex.com/g.mp4", "https://ex.com/n.mp4"]
+
+
+def test_media_urls_tolerates_odd_json_ld_shapes_and_deep_nesting() -> None:
+    deep = '{"a": ' * 200 + '{"@type": "VideoObject", "contentUrl": "/deep.mp4"}' + "}" * 200
+    html = (
+        '<script type="application/ld+json">{"@type": "VideoObject", "contentUrl": 42}</script>'
+        f'<script type="application/ld+json">{deep}</script>'
+        '<script type="application/ld+json">"just a string"</script>'
+    )
+
+    assert media_urls(html, _PAGE) == []
+
+
+def test_media_urls_returns_empty_for_a_page_without_video() -> None:
+    assert media_urls("<html><body><p>no clip <video", _PAGE) == []
+
+
+def _har(*entries: tuple[str, str]) -> dict[str, object]:
+    return {
+        "log": {
+            "entries": [
+                {"request": {"url": url}, "response": {"content": {"mimeType": mime}}}
+                for url, mime in entries
+            ]
+        }
+    }
+
+
+def test_har_media_urls_keeps_video_and_manifest_responses_with_their_query_string() -> None:
+    har = _har(
+        ("https://ex.com/watch/1", "text/html; charset=utf-8"),
+        ("https://cdn.ex.com/master.m3u8?token=t1", "application/vnd.apple.mpegurl"),
+        ("https://cdn.ex.com/alt.m3u8", "Application/X-MpegURL"),
+        ("https://cdn.ex.com/stream.mpd", "application/dash+xml; charset=utf-8"),
+        ("https://cdn.ex.com/clip.mp4?sig=s", "video/mp4"),
+        ("https://cdn.ex.com/app.js", "application/javascript"),
+        ("https://cdn.ex.com/clip.mp4?sig=s", "video/mp4"),
+    )
+
+    assert har_media_urls(har) == [
+        "https://cdn.ex.com/master.m3u8?token=t1",
+        "https://cdn.ex.com/alt.m3u8",
+        "https://cdn.ex.com/stream.mpd",
+        "https://cdn.ex.com/clip.mp4?sig=s",
+    ]
+
+
+def test_har_media_urls_skips_malformed_entries() -> None:
+    har = {
+        "log": {
+            "entries": [
+                "not an entry",
+                {"request": {"url": "https://ex.com/a.mp4"}},
+                {"request": {}, "response": {"content": {"mimeType": "video/mp4"}}},
+                {"request": {"url": 7}, "response": {"content": {"mimeType": "video/mp4"}}},
+                {
+                    "request": {"url": "https://ex.com/b.mp4"},
+                    "response": {"content": {"mimeType": 3}},
+                },
+                {
+                    "request": {"url": "https://ex.com/ok.webm"},
+                    "response": {"content": {"mimeType": "video/webm"}},
+                },
+            ]
+        }
+    }
+
+    assert har_media_urls(har) == ["https://ex.com/ok.webm"]
+
+
+@pytest.mark.parametrize("har", [{}, {"log": []}, {"log": {"entries": {}}}, [], None])
+def test_har_media_urls_returns_empty_for_a_har_without_entries(har: object) -> None:
+    assert har_media_urls(har) == []  # pyright: ignore[reportArgumentType]
+
+
+def test_media_urls_skips_a_malformed_url_and_keeps_the_rest() -> None:
+    html = (
+        '<video src="http://[oops"></video>'
+        '<video src="http://a\uff03b/x.mp4"></video>'
+        '<script type="application/ld+json">{"@type": "VideoObject", "contentUrl": "//["}</script>'
+        '<video src="/ok.mp4"></video>'
+    )
+
+    assert media_urls(html, _PAGE) == ["https://ex.com/ok.mp4"]
+
+
+def test_media_urls_resolves_against_the_first_base_href() -> None:
+    html = (
+        '<base target="_blank"><base href="https://cdn.ex.com/m/"><base href="/ignored/">'
+        '<video src="a.mp4"></video>'
+    )
+
+    assert media_urls(html, _PAGE) == ["https://cdn.ex.com/m/a.mp4"]
+
+
+def test_har_media_urls_keeps_only_http_urls_and_matches_audio_mpegurl() -> None:
+    har = _har(
+        ("data:video/mp4;base64,AAAA", "video/mp4"),
+        ("blob:https://ex.com/0b1c", "video/mp4"),
+        ("https://cdn.ex.com/a.m3u8", "audio/mpegurl"),
+        ("https://cdn.ex.com/b.m3u8", "audio/x-mpegurl"),
+    )
+
+    assert har_media_urls(har) == ["https://cdn.ex.com/a.m3u8", "https://cdn.ex.com/b.m3u8"]

@@ -287,55 +287,41 @@ polyfetch fetch <page-url> --tier patchright --wait-until networkidle --show-bod
 The patchright tier renders the page first, so `--show-body` is the **post-JS** HTML — the
 `<video>` element is there even when a script assembles the player.
 
-Candidate media URLs hide in more than one place: a `<video src>` or `<source src>` inside it, a
-`<meta property="og:video" content="...">` tag, or a `data-*` attribute holding a JSON list of
-renditions (e.g. `data-sources='[{"src": "...", "width": 1280}, ...]'`). Parse the saved HTML with
-stdlib `html.parser` — not a regex, which breaks on attribute quoting and nesting:
+Candidate media URLs hide in more than one place: a `<video src>` or a `<source src>` inside it,
+an `og:video` meta tag, or the `contentUrl` of a JSON-LD `VideoObject`. `media_urls()` reads all
+three from the saved HTML with stdlib `html.parser` (not a regex, which breaks on attribute quoting
+and nesting), resolves them against the page URL, and drops duplicates and `blob:`/`data:` sources:
 
 ```python
-import json
-from html.parser import HTMLParser
+from polyfetch_scrape.utils.discovery import media_urls
 
-
-class MediaURLFinder(HTMLParser):
-    """Collect candidate media URLs from a page's rendered HTML."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.candidates: list[str] = []
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        attr_map = dict(attrs)
-        if tag in ("video", "source") and attr_map.get("src"):
-            self.candidates.append(attr_map["src"])
-        if tag == "meta" and attr_map.get("property") == "og:video" and attr_map.get("content"):
-            self.candidates.append(attr_map["content"])
-        for name, value in attr_map.items():
-            if name.startswith("data-") and value and value.lstrip().startswith(("[", "{")):
-                try:
-                    payload = json.loads(value)
-                except ValueError:
-                    continue
-                items = payload if isinstance(payload, list) else [payload]
-                self.candidates.extend(
-                    item["src"] for item in items if isinstance(item, dict) and "src" in item
-                )
-
-
-finder = MediaURLFinder()
 with open("page.html", encoding="utf-8") as f:
-    finder.feed(f.read())
-print(finder.candidates)  # may contain duplicates/relative paths — resolve against the page URL
+    print(media_urls(f.read(), "<page-url>"))
 ```
+
+Some players keep their renditions in a site-specific `data-*` attribute instead (e.g.
+`data-sources='[{"src": "...", "width": 1280}]'`). `media_urls()` doesn't read those; parse that
+attribute with `json.loads` for the site at hand.
 
 When the `<video>` src is a `blob:` URL, the player streams through Media Source Extensions and
 the rendered DOM holds no usable address. The manifest then appears only as a network request, so
-record a HAR and filter it:
+record a HAR and list its video and manifest responses:
 
 ```bash
 polyfetch fetch <page-url> --tier patchright --wait-until networkidle --har-out page.har
-jq -r '.log.entries[].request.url | select(test("\\.(m3u8|mpd)([?#]|$)"))' page.har
 ```
+
+```python
+import json
+
+from polyfetch_scrape.utils.discovery import har_media_urls
+
+with open("page.har", encoding="utf-8") as f:
+    print(har_media_urls(json.load(f)))
+```
+
+`har_media_urls()` matches on the response MIME type (`video/*`, HLS, DASH), so an HLS/DASH player's
+segments are listed too; take the `.m3u8`/`.mpd` manifest when there is one.
 
 Hand the URL it prints to `ffmpeg` (below) or `yt-dlp`. Keep its query string, since signed
 manifest URLs need it; that also means the printed URL can carry an access token, so treat it
@@ -397,14 +383,17 @@ ffmpeg -i video.mp4 -vf "fps=1/5,scale=960:-1" -frames:v 20 frame_%03d.png
 
 **Verified** (ffmpeg/ffprobe 6.1.1, patchright 1.63.0, 2026-11-12, against a local
 `python -m http.server` fixture page with a synthetic `ffmpeg -f lavfi testsrc` clip, no audio
-track): the `<video>`/`<source>`/`og:video`/`data-*` extraction above found the same URL from all
-three forms; `--show-body` downloaded the file byte-identical to the source; `ffprobe` correctly
-reported a single `video` stream and no `audio` stream; the capped/scaled `ffmpeg` frame command
-produced exactly the requested frame count. The HAR step was checked on 2026-12-11 (patchright
-1.64.4) against a local page whose `<video>` got a `blob:` src while its script fetched a signed
-`.m3u8`: the saved HTML held only the `blob:` URL, and the `jq` filter printed the manifest URL
-with its query string. The same day, `uvx yt-dlp -O url` (yt-dlp 2026.12.06) printed the `<source>`
-URL of a local static page through its generic extractor.
+track): the hand-written `html.parser` extraction this recipe used before `media_urls()` found the
+same URL from the `<video>`/`<source>`, `og:video` and `data-*` forms; `--show-body` downloaded the
+file byte-identical to the source; `ffprobe` correctly reported a single `video` stream and no
+`audio` stream; the capped/scaled `ffmpeg` frame command produced exactly the requested frame
+count. The HAR step was checked on 2026-12-11 (patchright 1.64.4) against a local page whose
+`<video>` got a `blob:` src while its script fetched a signed `.m3u8`: the saved HTML held only the
+`blob:` URL, and the `jq` filter this recipe used then printed the manifest URL with its query
+string. The same day, `uvx yt-dlp -O url` (yt-dlp 2026.12.06) printed the `<source>` URL of a local
+static page through its generic extractor. `media_urls()` and `har_media_urls()` (#282, 2026-12-26)
+are covered by unit tests against fixture HTML and a fixture HAR; they were not re-run against
+those fixture pages.
 
 ## Accessibility snapshot
 

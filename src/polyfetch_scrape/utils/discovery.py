@@ -7,7 +7,9 @@ data instead of LLM-scraping HTML.
 
 Scope: this **stays at the transport-layer boundary** — it returns entrypoint
 URLs/types only and never parses or extracts the content behind them (that remains a
-downstream concern, per the README/architecture invariants).
+downstream concern, per the README/architecture invariants). The pure helpers
+:func:`json_ld_blocks`, :func:`media_urls` and :func:`har_media_urls` parse a page or
+HAR the caller already holds; they never fetch.
 
 Security: the shared SSRF guard is **escalation-only** (:mod:`polyfetch_scrape.utils._ssrf`).
 ``url`` itself — the seed the caller passed in — is never blocked, including a literal
@@ -25,6 +27,7 @@ entrypoint.
 import json
 import re
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
 from polyfetch_scrape.errors import FetchError
@@ -49,6 +52,18 @@ _LDJSON_RE = re.compile(
 # json_ld_blocks caps: a page's structured data is small; anything past these is noise or abuse.
 _JSONLD_MAX_BLOCKS = 32
 _JSONLD_MAX_BLOCK_CHARS = 256 * 1024
+# media_urls: real pages nest a VideoObject a few levels deep; deeper is noise or abuse.
+_JSONLD_MAX_DEPTH = 32
+_OG_VIDEO_PROPERTIES = frozenset({"og:video", "og:video:url", "og:video:secure_url"})
+_MANIFEST_MIME_TYPES = frozenset(
+    {
+        "application/vnd.apple.mpegurl",
+        "application/x-mpegurl",
+        "audio/mpegurl",
+        "audio/x-mpegurl",
+        "application/dash+xml",
+    }
+)
 _XML_PREFIXES = ("<?xml", "<urlset", "<sitemapindex")
 _HTML_MARKERS = ("<!doctype html", "<html")
 
@@ -268,6 +283,127 @@ def json_ld_blocks(html: str) -> list[Json]:
         if len(blocks) == _JSONLD_MAX_BLOCKS:
             break
     return blocks
+
+
+def media_urls(html: str, base_url: str) -> list[str]:
+    """The video URLs a page names in its HTML, resolved against ``base_url`` (#282).
+
+    Reads three static forms, in this order: ``og:video`` meta tags (incl. ``:url`` and
+    ``:secure_url``), ``<video src>`` and the ``<source src>`` tags inside a ``<video>``,
+    then the ``contentUrl`` of any JSON-LD ``VideoObject`` (via :func:`json_ld_blocks`).
+    Relative URLs resolve against the page's first ``<base href>``, else ``base_url``.
+    Only ``http``/``https`` results are kept (a ``blob:`` player source names no file),
+    a malformed URL is skipped, duplicates are dropped, page order is kept. Pure: no
+    fetch. The URLs come from untrusted page content: treat them like any other external
+    address.
+    """
+    parser = _VideoTagParser()
+    parser.feed(html)
+    parser.close()
+    found = parser.og + parser.tags
+    for block in json_ld_blocks(html):
+        found.extend(_video_object_urls(block, 0))
+    base = _resolve(base_url, parser.base_href or "") or base_url
+    return _http_urls(found, base)
+
+
+def har_media_urls(har: Json) -> list[str]:
+    """The URLs of a HAR's video and HLS/DASH manifest responses, in request order (#282).
+
+    Matches a response ``content.mimeType`` of ``video/*``, ``application/vnd.apple.mpegurl``,
+    ``application/x-mpegurl``, ``audio/mpegurl``, ``audio/x-mpegurl`` or
+    ``application/dash+xml`` (case and parameters ignored), for ``http``/``https`` URLs.
+    Each URL keeps its query string, since signed media URLs need it, so treat the result
+    as a secret. An HLS/DASH player also fetches each segment as ``video/*``; take the
+    manifest when one is listed. Malformed entries are skipped. Pure: no fetch.
+    """
+    log = har.get("log") if isinstance(har, dict) else None
+    entries = log.get("entries") if isinstance(log, dict) else None
+    if not isinstance(entries, list):
+        return []
+    found = [_har_media_url(entry) for entry in entries]
+    return list(dict.fromkeys(url for url in found if url is not None))
+
+
+class _VideoTagParser(HTMLParser):
+    """Collect ``og:video`` contents, ``<video>``/inner ``<source>`` src values and the
+    first ``<base href>``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.og: list[str] = []
+        self.tags: list[str] = []
+        self.base_href: str | None = None
+        self._video_depth = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = dict(attrs)
+        if tag == "base" and self.base_href is None and attr_map.get("href"):
+            self.base_href = attr_map["href"]
+        elif tag == "meta" and attr_map.get("property") in _OG_VIDEO_PROPERTIES:
+            self.og.append(attr_map.get("content") or "")
+        elif tag == "video":
+            self._video_depth += 1
+            self.tags.append(attr_map.get("src") or "")
+        elif tag == "source" and self._video_depth:
+            self.tags.append(attr_map.get("src") or "")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "video" and self._video_depth:
+            self._video_depth -= 1
+
+
+def _video_object_urls(data: Json, depth: int) -> list[str]:
+    """``contentUrl`` strings of the ``VideoObject``s in a JSON-LD value, depth-capped."""
+    if depth > _JSONLD_MAX_DEPTH:
+        return []
+    if isinstance(data, list):
+        return [u for item in data for u in _video_object_urls(item, depth + 1)]
+    if not isinstance(data, dict):
+        return []
+    urls: list[str] = []
+    content_url = data.get("contentUrl")
+    if "VideoObject" in _type_values(data.get("@type")) and isinstance(content_url, str):
+        urls.append(content_url)
+    for key, value in data.items():
+        if key != "contentUrl":
+            urls.extend(_video_object_urls(value, depth + 1))
+    return urls
+
+
+def _http_urls(candidates: list[str], base_url: str) -> list[str]:
+    """Resolve candidates against ``base_url``; keep unique http(s) URLs in order."""
+    resolved = (_resolve(base_url, raw) for raw in candidates)
+    return list(dict.fromkeys(url for url in resolved if url is not None))
+
+
+def _resolve(base_url: str, raw: str) -> str | None:
+    """``raw`` resolved against ``base_url`` if it is a well-formed http(s) URL, else None."""
+    raw = raw.strip()
+    if not raw:
+        return None
+    try:
+        url = urljoin(base_url, raw)
+        scheme = urlsplit(url).scheme
+    except ValueError:  # e.g. "http://[oops": invalid IPv6 host, bad NFKC netloc
+        return None
+    return url if scheme in ("http", "https") else None
+
+
+def _har_media_url(entry: Json) -> str | None:
+    """A HAR entry's request URL when its response is a video or a manifest, else None."""
+    if not isinstance(entry, dict):
+        return None
+    request, response = entry.get("request"), entry.get("response")
+    url = request.get("url") if isinstance(request, dict) else None
+    content = response.get("content") if isinstance(response, dict) else None
+    mime = content.get("mimeType") if isinstance(content, dict) else None
+    if not isinstance(url, str) or not isinstance(mime, str):
+        return None
+    if not url.lower().startswith(("http://", "https://")):  # a data:/blob: entry names no file
+        return None
+    mime = mime.split(";", 1)[0].strip().lower()
+    return url if mime.startswith("video/") or mime in _MANIFEST_MIME_TYPES else None
 
 
 def _json_ld_types(html: str) -> list[str]:
