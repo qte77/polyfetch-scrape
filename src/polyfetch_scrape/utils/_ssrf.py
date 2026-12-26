@@ -198,7 +198,9 @@ def check_redirect(requested_url: str, response: Response, *, seed_is_internal: 
     ``requested_url`` is skipped — it was already checked pre-fetch.
 
     Raises ``ValueError`` — deliberately not a ``FetchError`` — so a caller that
-    swallows fetch failures still surfaces a blocked redirect loudly. See the
+    swallows fetch failures still surfaces a blocked redirect loudly. A target
+    that won't parse can't be checked, so it raises ``FetchError`` instead:
+    refused like a failed fetch, never followed (#483). See the
     module docstring for which tiers this check is preventive vs. post-hoc on.
     """
     if seed_is_internal:
@@ -206,7 +208,10 @@ def check_redirect(requested_url: str, response: Response, *, seed_is_internal: 
     for target in (response.url, response.permanent_redirect_to):
         if not target:
             continue
-        absolute = urljoin(requested_url, target)
+        try:
+            absolute = urljoin(requested_url, target)
+        except ValueError as exc:  # e.g. "http://[oops": can't check it, so refuse (#483)
+            raise FetchError("SSRF guard: refusing an unparseable redirect Location") from exc
         if absolute != requested_url:
             check_ssrf(absolute, seed_is_internal=False)
 

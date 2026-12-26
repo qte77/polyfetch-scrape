@@ -419,3 +419,33 @@ def test_guarded_fetch_refuses_an_unparseable_url_before_any_fetch(
 
     with pytest.raises(FetchError, match="unparseable URL"):
         guarded_fetch(url, seed_is_internal=False)
+
+
+@pytest.mark.parametrize("status", [301, 308])
+@pytest.mark.parametrize("seed_is_internal", [False, True])
+def test_guarded_fetch_refuses_an_unparseable_permanent_redirect(
+    monkeypatch: pytest.MonkeyPatch, status: int, seed_is_internal: bool
+) -> None:
+    # A 301/308 carries the same raw Location in permanent_redirect_to, which
+    # check_redirect resolves first: it must refuse it as a FetchError too (#483).
+    fetched: list[str] = []
+    bad = "http://[oops/next"
+
+    def _fetch_stub(url: str, **_kwargs: object) -> Response:
+        fetched.append(url)
+        return Response(
+            url=url,
+            status=status,
+            headers={},
+            body=b"",
+            content_type=None,
+            backend="httpx",
+            redirect_to=bad,
+            permanent_redirect_to=bad,
+        )
+
+    monkeypatch.setattr(_FETCH, _fetch_stub)
+
+    with pytest.raises(FetchError, match="unparseable redirect"):
+        guarded_fetch("https://public.test/a", seed_is_internal=seed_is_internal)
+    assert fetched == ["https://public.test/a"]
