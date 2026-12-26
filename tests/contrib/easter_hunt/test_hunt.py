@@ -396,3 +396,29 @@ def test_hunt_sets_block_internal_from_the_seed(
     hunt([seed], paths=["/"])
 
     assert [getattr(r, "block_internal", None) for r in renders] == [expected]
+
+
+def test_hunt_skips_a_seed_whose_redirect_location_will_not_parse(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # bad.test answers 301 with a malformed Location: skip that seed, keep
+    # scanning the others (#483).
+    def fake(url: str, **_kw: object) -> Response:
+        if "bad" in url:
+            return Response(
+                url=url,
+                status=301,
+                headers={},
+                body=b"<!-- from the bad seed -->",
+                content_type="text/html",
+                backend="httpx",
+                redirect_to="http://[oops/next",
+                permanent_redirect_to="http://[oops/next",
+            )
+        return _resp(url, body=b"<!-- we are hiring -->")
+
+    monkeypatch.setattr(_FETCH, fake)
+
+    findings = hunt(["https://bad.test/", "https://good.test/"], detectors=(html_comments,))
+
+    assert [f.url for f in findings] == ["https://good.test/"]

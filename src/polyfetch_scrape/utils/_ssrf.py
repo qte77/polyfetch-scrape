@@ -198,7 +198,9 @@ def check_redirect(requested_url: str, response: Response, *, seed_is_internal: 
     ``requested_url`` is skipped — it was already checked pre-fetch.
 
     Raises ``ValueError`` — deliberately not a ``FetchError`` — so a caller that
-    swallows fetch failures still surfaces a blocked redirect loudly. See the
+    swallows fetch failures still surfaces a blocked redirect loudly. A target
+    that won't parse can't be checked, so it raises ``FetchError`` instead:
+    refused like a failed fetch, never followed (#483). See the
     module docstring for which tiers this check is preventive vs. post-hoc on.
     """
     if seed_is_internal:
@@ -206,7 +208,10 @@ def check_redirect(requested_url: str, response: Response, *, seed_is_internal: 
     for target in (response.url, response.permanent_redirect_to):
         if not target:
             continue
-        absolute = urljoin(requested_url, target)
+        try:
+            absolute = urljoin(requested_url, target)
+        except ValueError as exc:  # e.g. "http://[oops": can't check it, so refuse (#483)
+            raise FetchError("SSRF guard: refusing an unparseable redirect Location") from exc
         if absolute != requested_url:
             check_ssrf(absolute, seed_is_internal=False)
 
@@ -282,7 +287,10 @@ def guarded_fetch(
         target = resp.redirect_to
         if not target:
             return resp
-        current = urljoin(current, target)
+        try:
+            current = urljoin(current, target)
+        except ValueError as exc:  # e.g. "http://[oops": refused, never followed (#483)
+            raise FetchError("SSRF guard: refusing an unparseable redirect Location") from exc
     raise FetchError(f"too many redirects ({max_redirects} hops): {url}")
 
 
@@ -314,7 +322,11 @@ def _ascii_pin_url(url: str) -> str:
     is refused too. This removes the ``urlsplit``-vs-curl parser-differential surface
     at the root, rather than trying to enumerate every way the two could disagree.
     """
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError as exc:  # broken IPv6 brackets, bad NFKC netloc, bad port (#483)
+        raise FetchError("SSRF guard: refusing an unparseable URL") from exc
     if _UNSAFE_NETLOC_RE.search(parts.netloc):
         raise FetchError(f"SSRF guard: refusing an unsafe URL form: {url!r}")
     host = parts.hostname
@@ -336,7 +348,7 @@ def _ascii_pin_url(url: str) -> str:
         if not _ASCII_HOSTNAME_RE.match(ascii_host):
             raise FetchError(f"SSRF guard: refusing non-hostname host {ascii_host!r}: {url!r}")
         netloc_host = ascii_host
-    netloc = netloc_host if parts.port is None else f"{netloc_host}:{parts.port}"
+    netloc = netloc_host if port is None else f"{netloc_host}:{port}"
     return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
 
 

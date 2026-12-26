@@ -233,3 +233,25 @@ def test_respx_integration_real_fetch_chain() -> None:
     )
 
     assert fetch_sitemap_urls("https://ex.com") == ["https://ex.com/x"]
+
+
+@pytest.mark.parametrize("bad", ["http://[oops/c.xml", "https://ex.com:99999/c.xml"])
+def test_sitemap_index_skips_a_malformed_child_and_keeps_the_rest(
+    monkeypatch: pytest.MonkeyPatch, bad: str
+) -> None:
+    # #483: a child <loc> that won't parse is refused (never fetched) and skipped.
+    fetched: list[str] = []
+    mapping = {
+        "https://ex.com/sitemap.xml": _resp(_index(bad, "https://ex.com/c1.xml")),
+        "https://ex.com/c1.xml": _resp(_urlset("https://ex.com/p1"), url="https://ex.com/c1.xml"),
+    }
+    inner = _mapping_fetch(mapping)
+
+    def _recording(url: str, **kwargs: object) -> Response:
+        fetched.append(url)
+        return inner(url, **kwargs)
+
+    monkeypatch.setattr("polyfetch_scrape.utils._ssrf.fetch", _recording)
+
+    assert fetch_sitemap_urls("https://ex.com") == ["https://ex.com/p1"]
+    assert fetched == ["https://ex.com/sitemap.xml", "https://ex.com/c1.xml"]

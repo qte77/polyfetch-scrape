@@ -27,7 +27,10 @@ class Throttle:
         """
         if self.min_interval <= 0:
             return
-        host = urlsplit(url).hostname or url
+        try:
+            host = urlsplit(url).hostname or url
+        except ValueError:  # malformed URL: key on the raw string, the fetch reports it (#483)
+            host = url
         with self._lock:
             now = time.monotonic()
             next_free = max(now, self._next_allowed.get(host, 0.0))

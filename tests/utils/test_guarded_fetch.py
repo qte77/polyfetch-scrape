@@ -385,3 +385,67 @@ def test_guarded_fetch_defense_in_depth_catches_a_landed_url_without_redirect_to
 
     with pytest.raises(ValueError, match="SSRF"):
         guarded_fetch("https://public.test/a", seed_is_internal=False)
+
+
+# #483: a URL that won't parse is refused as a FetchError before any fetch (fail closed),
+# so callers that treat a FetchError as "absent" skip it instead of aborting the run.
+
+
+@pytest.mark.parametrize("seed_is_internal", [False, True])
+def test_guarded_fetch_refuses_an_unparseable_redirect_location(
+    monkeypatch: pytest.MonkeyPatch, seed_is_internal: bool
+) -> None:
+    fetched: list[str] = []
+
+    def _fetch_stub(url: str, **_kwargs: object) -> Response:
+        fetched.append(url)
+        return _resp(url, redirect_to="http://[oops/next")
+
+    monkeypatch.setattr(_FETCH, _fetch_stub)
+
+    with pytest.raises(FetchError, match="unparseable redirect"):
+        guarded_fetch("https://public.test/a", seed_is_internal=seed_is_internal)
+    assert fetched == ["https://public.test/a"]
+
+
+@pytest.mark.parametrize("url", ["http://[oops/", "https://public.test:99999/"])
+def test_guarded_fetch_refuses_an_unparseable_url_before_any_fetch(
+    monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    def _never(*_a: object, **_k: object) -> Response:
+        raise AssertionError("must not fetch")
+
+    monkeypatch.setattr(_FETCH, _never)
+
+    with pytest.raises(FetchError, match="unparseable URL"):
+        guarded_fetch(url, seed_is_internal=False)
+
+
+@pytest.mark.parametrize("status", [301, 308])
+@pytest.mark.parametrize("seed_is_internal", [False, True])
+def test_guarded_fetch_refuses_an_unparseable_permanent_redirect(
+    monkeypatch: pytest.MonkeyPatch, status: int, seed_is_internal: bool
+) -> None:
+    # A 301/308 carries the same raw Location in permanent_redirect_to, which
+    # check_redirect resolves first: it must refuse it as a FetchError too (#483).
+    fetched: list[str] = []
+    bad = "http://[oops/next"
+
+    def _fetch_stub(url: str, **_kwargs: object) -> Response:
+        fetched.append(url)
+        return Response(
+            url=url,
+            status=status,
+            headers={},
+            body=b"",
+            content_type=None,
+            backend="httpx",
+            redirect_to=bad,
+            permanent_redirect_to=bad,
+        )
+
+    monkeypatch.setattr(_FETCH, _fetch_stub)
+
+    with pytest.raises(FetchError, match="unparseable redirect"):
+        guarded_fetch("https://public.test/a", seed_is_internal=seed_is_internal)
+    assert fetched == ["https://public.test/a"]

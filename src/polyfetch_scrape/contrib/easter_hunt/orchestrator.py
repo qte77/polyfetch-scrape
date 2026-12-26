@@ -55,7 +55,10 @@ def _safe_fetch(url: str, *, timeout: float, seed_is_internal: bool) -> Response
         )
     except FetchError:
         return None
-    check_redirect(url, response, seed_is_internal=seed_is_internal)
+    try:
+        check_redirect(url, response, seed_is_internal=seed_is_internal)
+    except FetchError:  # a redirect Location that won't parse: skip this URL (#483)
+        return None
     return response
 
 

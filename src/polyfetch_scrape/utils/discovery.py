@@ -226,7 +226,11 @@ def _split_events(urls: list[str]) -> tuple[list[str], list[str]]:
         if u in seen:
             continue
         seen.add(u)
-        (event if "event" in urlsplit(u).path.lower() else plain).append(u)
+        try:
+            path = urlsplit(u).path
+        except ValueError:  # a malformed robots.txt Sitemap: line: skip it (#483)
+            continue
+        (event if "event" in path.lower() else plain).append(u)
     return plain, event
 
 
@@ -247,7 +251,10 @@ def _feeds(base_url: str, html: str) -> list[str]:
             continue
         if attrs.get("type", "").lower() not in _FEED_TYPES or "href" not in attrs:
             continue
-        href = urljoin(base_url, attrs["href"])
+        try:
+            href = urljoin(base_url, attrs["href"])
+        except ValueError:  # e.g. "http://[oops": skip this href, keep the rest (#483)
+            continue
         if href not in seen:
             seen.add(href)
             feeds.append(href)

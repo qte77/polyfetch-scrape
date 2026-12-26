@@ -444,3 +444,28 @@ def test_har_media_urls_keeps_only_http_urls_and_matches_audio_mpegurl() -> None
     )
 
     assert har_media_urls(har) == ["https://cdn.ex.com/a.m3u8", "https://cdn.ex.com/b.m3u8"]
+
+
+# #483: one malformed URL from the page or robots.txt is skipped; the valid ones survive.
+
+
+@pytest.mark.parametrize("bad", ["http://[oops/feed", "http://a\uff03b/feed"])
+def test_feeds_skip_a_malformed_href_and_keep_the_rest(
+    monkeypatch: pytest.MonkeyPatch, bad: str
+) -> None:
+    html = (
+        f'<link rel="alternate" type="application/rss+xml" href="{bad}">'
+        '<link rel="alternate" type="application/rss+xml" href="/ok.xml">'
+    )
+    _patch(monkeypatch, {"https://ex.com": _resp(html, ct="text/html")})
+
+    assert discover("https://ex.com").feeds == ("https://ex.com/ok.xml",)
+
+
+def test_robots_sitemap_lines_skip_a_malformed_url_and_keep_the_rest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    robots = "Sitemap: http://[oops/sitemap.xml\nSitemap: https://ex.com/sitemap.xml\n"
+    _patch(monkeypatch, {"https://ex.com/robots.txt": _resp(robots)})
+
+    assert discover("https://ex.com").sitemaps == ("https://ex.com/sitemap.xml",)

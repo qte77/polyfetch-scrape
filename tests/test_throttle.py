@@ -86,3 +86,17 @@ def test_concurrent_same_host_reserves_distinct_slots(monkeypatch: pytest.Monkey
     # One caller went first (wait 0, not recorded); the rest queued into distinct slots.
     slots = sorted(round(w / interval) for w in waits)
     assert slots == list(range(1, n))
+
+
+@pytest.mark.parametrize("bad", ["http://[oops", "http://a\uff03b/"])
+def test_malformed_url_is_throttled_by_its_raw_string(
+    monkeypatch: pytest.MonkeyPatch, bad: str
+) -> None:
+    # #483: no bare ValueError from the throttle; the fetch itself reports the bad URL.
+    clock = _FakeClock(monkeypatch)
+    throttle = Throttle(min_interval=0.5)
+
+    throttle.acquire(bad)
+    throttle.acquire(bad)
+
+    assert clock.sleeps == [0.5]
