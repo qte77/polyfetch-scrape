@@ -55,9 +55,16 @@ RUN useradd --create-home --shell /usr/sbin/nologin camoufox
 USER camoufox
 WORKDIR /home/camoufox
 # No [geoip] extra: its database is GPL-3.0 and this image does not need it.
+# `camoufox fetch` asks the GitHub API for the release without a token, so a shared runner
+# IP can hit the anonymous rate limit (#474). Retry it 3 times, waiting 1 then 2 minutes.
 RUN uv venv --python /usr/bin/python3 /home/camoufox/venv \
     && uv pip install --python /home/camoufox/venv/bin/python "camoufox==0.5.9" \
-    && /home/camoufox/venv/bin/camoufox fetch
+    && for attempt in 1 2 3; do \
+        /home/camoufox/venv/bin/camoufox fetch && break; \
+        if [ "$attempt" = 3 ]; then exit 1; fi; \
+        echo "camoufox fetch failed (attempt $attempt of 3), retrying"; \
+        sleep $((attempt * 60)); \
+    done
 ENV PATH=/home/camoufox/venv/bin:$PATH
 ENTRYPOINT ["camoufox"]
 CMD ["version"]
