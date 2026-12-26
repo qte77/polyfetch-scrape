@@ -56,8 +56,15 @@ USER camoufox
 WORKDIR /home/camoufox
 # No [geoip] extra: its database is GPL-3.0 and this image does not need it.
 RUN uv venv --python /usr/bin/python3 /home/camoufox/venv \
-    && uv pip install --python /home/camoufox/venv/bin/python "camoufox==0.5.9" \
-    && /home/camoufox/venv/bin/camoufox fetch
+    && uv pip install --python /home/camoufox/venv/bin/python "camoufox==0.5.9"
+# `camoufox fetch` asks the GitHub API for the browser release. Without a token a shared CI
+# runner IP hits the anonymous rate limit (#474), so CI passes its read-only GITHUB_TOKEN as
+# an optional build secret, mounted only for this step and not kept in the image. camoufox
+# 0.5.9 reads GITHUB_TOKEN and sends it only to URLs containing "api.github" (read from its
+# source, pkgman.py). A build without the secret (e.g. a local `docker build --target
+# camoufox .`) fetches anonymously.
+RUN --mount=type=secret,id=github_token,env=GITHUB_TOKEN \
+    /home/camoufox/venv/bin/camoufox fetch
 ENV PATH=/home/camoufox/venv/bin:$PATH
 ENTRYPOINT ["camoufox"]
 CMD ["version"]
