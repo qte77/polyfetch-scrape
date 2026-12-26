@@ -3,7 +3,9 @@ name: Docker (camoufox)
 
 # Builds the separate camoufox image (#330) and reports whether it launches as a non-root
 # user. Only runs when the Dockerfile changes: the image downloads a ~1.3 GB browser that no
-# polyfetch source change affects. Nothing is pushed to any registry; no secret is used.
+# polyfetch source change affects. Nothing is pushed to any registry. The job's read-only
+# GITHUB_TOKEN is passed to the build as a secret only so `camoufox fetch` stays under the
+# GitHub API rate limit (#474); see the camoufox stage in the Dockerfile.
 on:
   pull_request:
     branches: [main]
@@ -28,7 +30,9 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: docker build --target camoufox -t polyfetch-camoufox:smoke .
+      - run: docker build --secret id=github_token,env=GITHUB_TOKEN --target camoufox -t polyfetch-camoufox:smoke .
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: docker run --rm polyfetch-camoufox:smoke version
       - name: Non-root headless launch
         run: |
