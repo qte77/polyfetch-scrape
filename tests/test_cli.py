@@ -1054,6 +1054,82 @@ def test_doctor_ok_exits_0(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "chromium: ok" in result.stdout
 
 
+def _fake_meminfo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, available_kb: int) -> None:
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text(
+        f"MemTotal:        8131852 kB\nMemFree:          235920 kB\n"
+        f"MemAvailable:   {available_kb:>9} kB\n"
+    )
+    monkeypatch.setattr("polyfetch_scrape.cli._MEMINFO", meminfo)
+
+
+def test_doctor_reports_available_memory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The memory line is advisory: printed, no warning above 2 GiB, exit unchanged (#183)."""
+    _fake_meminfo(tmp_path, monkeypatch, 3_648_888)  # 3.48 GiB
+    monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
+    monkeypatch.setattr("polyfetch_scrape.cli.chromium_launch_error", lambda headless=True: None)
+
+    result = runner.invoke(app, ["doctor"])
+
+    assert result.exit_code == 0
+    assert "memory: 3.5 GiB available" in result.stdout
+    assert "below" not in result.output
+
+
+def test_doctor_warns_on_low_memory_without_changing_the_exit_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_meminfo(tmp_path, monkeypatch, 1_048_576)  # exactly 1 GiB
+    monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
+    monkeypatch.setattr("polyfetch_scrape.cli.chromium_launch_error", lambda headless=True: None)
+
+    result = runner.invoke(app, ["doctor"])
+
+    assert result.exit_code == 0
+    assert "memory: 1.0 GiB available" in result.stderr
+    assert "below 2 GiB" in result.stderr
+    assert "chromium: ok" in result.stdout
+
+
+def test_doctor_reports_memory_on_the_failure_path_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Low memory is a likely cause of a failed launch, so the line comes before the probe."""
+    _fake_meminfo(tmp_path, monkeypatch, 524_288)  # 0.5 GiB
+    monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
+    monkeypatch.setattr(
+        "polyfetch_scrape.cli.chromium_launch_error", lambda headless=True: _MISSING
+    )
+
+    result = runner.invoke(app, ["doctor"])
+
+    assert result.exit_code == 1
+    assert result.stderr.index("memory: 0.5 GiB") < result.stderr.index("chromium: missing")
+
+
+@pytest.mark.parametrize(
+    "content",
+    [None, "MemTotal: 8131852 kB\n", "MemAvailable: lots kB\n"],
+    ids=["no-file", "no-memavailable", "malformed"],
+)
+def test_doctor_skips_the_memory_line_when_meminfo_is_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str | None
+) -> None:
+    """Off Linux (no /proc/meminfo) or on an odd kernel the line is skipped, not an error."""
+    meminfo = tmp_path / "meminfo"
+    if content is not None:
+        meminfo.write_text(content)
+    monkeypatch.setattr("polyfetch_scrape.cli._MEMINFO", meminfo)
+    monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
+    monkeypatch.setattr("polyfetch_scrape.cli.chromium_launch_error", lambda headless=True: None)
+
+    result = runner.invoke(app, ["doctor"])
+
+    assert result.exit_code == 0
+    assert "memory" not in result.output
+    assert "chromium: ok" in result.stdout
+
+
 def test_doctor_missing_without_fix_exits_1(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
     monkeypatch.setattr(

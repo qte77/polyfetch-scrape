@@ -101,7 +101,7 @@ with render_session(url) as s:
 | `polyfetch fetch <url> --output FILE` | save a 2xx body to `FILE` instead of printing it (streamed on httpx/curl_cffi, the rendered page on patchright); exit `1` and no partial file on any failure |
 | `polyfetch bulk <file> [--workers N]` | one URL per line (`#`/blank skipped) → JSON-lines |
 | `polyfetch discover <url> [--json]` | structured entrypoints ([sitemaps](docs/glossary.md#sitemap)/feeds/[`llms.txt`](docs/glossary.md#llmstxt)/[JSON-LD](docs/glossary.md#json-ld) `@type`s) → JSON |
-| `polyfetch doctor [--fix] [--headed]` | check the browser-tier Chromium is installed (exit non-zero if missing); `--fix` installs it. `--headed` probes a headed launch instead, to verify a display (e.g. `xvfb-run -a`) actually works; with no display it says so instead of reporting the browser missing. Handy when borrowing this venv — the Chromium cache can get wiped |
+| `polyfetch doctor [--fix] [--headed]` | check the browser-tier Chromium is installed (exit non-zero if missing); `--fix` installs it. `--headed` probes a headed launch instead, to verify a display (e.g. `xvfb-run -a`) actually works; with no display it says so instead of reporting the browser missing. Also prints available memory and warns below 2 GiB (advisory, see [Memory](#fallback-tiers-automatic)). Handy when borrowing this venv — the Chromium cache can get wiped |
 | `polyfetch takeover <url> (--save-state FILE \| --profile DIR) [--wait-for-function JS] [--timeout 300]` | open a **headed** window so a person can pass a bot check, then save the session's cookies + localStorage to `FILE` for `fetch --storage-state`, or keep the whole browser profile in `DIR` for `render_session(user_data_dir=DIR)`. Needs a display the person can see; waits for Enter, or for `JS` to turn truthy. Exits `1` if the launch, the wait or the browser fails, and then writes no `FILE` |
 | `polyfetch devices` | list the device presets usable with `fetch --device`, one per line |
 | `polyfetch --help` / `polyfetch --version` | discover the surface / print version |
@@ -240,6 +240,8 @@ uv run --project <polyfetch> polyfetch doctor --fix   # installs into $PLAYWRIGH
 If the cache path (or a parent such as `~/.cache`) is a symlink into a wiped directory, as in a devcontainer whose `/tmp` cache was cleared, `doctor` names the dangling symlink and its target, and `doctor --fix` creates the target before installing.
 
 After a patchright upgrade (e.g. 1.63 = Chromium 153), run `polyfetch doctor --fix` again: a newer patchright needs its matching Chromium build.
+
+**Memory.** On Linux, `doctor` also prints the memory available (`MemAvailable` from `/proc/meminfo`) and warns below 2 GiB; the warning never changes its exit code. The 2 GiB figure comes from one shared machine, where Chromium launches and renders got unreliable below it ([#183](https://github.com/qte77/polyfetch-scrape/issues/183)); it is a rough guide, not a measured minimum. The figure is host-wide: a container or cgroup memory limit below it, or a `ulimit -v`, is not seen. If renders fail or the browser crashes mid-page, free memory, run fewer `bulk` workers, or keep the job off the browser with `--max-tier curl_cffi`.
 
 ## Bot checks and challenges
 
