@@ -16,12 +16,12 @@ examples/screenshots/*.png
 # Agent scratch memory — per-session, never shared state
 MEMORY.md
 
-# Ephemeral local artifacts — never tracked. Put logs, PR-body drafts and throwaway
-# scripts under .scratch/ (CI logs, validate output, payload tests, ...).
+# Ephemeral local artifacts — never tracked. Keep logs, PR-body drafts and throwaway
+# scripts outside the repo; .scratch/ stays ignored in case an older checkout has one.
 *.log
 .scratch/
 
-# Git worktrees created for parallel subagents (Agent tool `isolation: "worktree"`)
+# Git worktrees go outside the repo; this stays ignored in case a tool creates one here.
 .claude/worktrees/
 
 # Personal Claude Code settings, never shared
