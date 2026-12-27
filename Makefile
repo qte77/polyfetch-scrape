@@ -1,5 +1,5 @@
 .PHONY: setup setup_uv setup_dev setup_browsers doctor lint_src lint_tests type_check complexity \
-        audit test test_e2e test_coverage validate ci quick_validate probe probe_bulk hunt \
+        audit test test_e2e test_coverage validate ci quick_validate probe probe_bulk hunt bench bench_summary \
         discover demo_tiers render screencast changelog_new changelog_preview changelog_release \
         docker_build docker_smoke help
 .DEFAULT_GOAL := help
@@ -132,6 +132,20 @@ hunt:  ## Scan for page artifacts. Usage: make hunt [URL=https://...] [SEEDS=fil
 		$(if $(URL),"$(URL)",--seeds-file "$(SEEDS)") \
 		$(if $(call _cli,JSON),--json) \
 		$(if $(call _cli,WELLKNOWN),--include-wellknown)
+
+
+bench:  ## Benchmark the chain on String's 100-URL list (#368; network). Usage: make bench LIST=path/sb-tests.ts OUT=dir [HEADED=1] [PROXY_ENV=VAR] [SEED=N]
+	@if [ -z "$(LIST)" ] || [ -z "$(OUT)" ]; then echo "Error: LIST and OUT required. Usage: make bench LIST=sb-tests.ts OUT=dir"; exit 1; fi
+	uv run python -m polyfetch_scrape.contrib.bench run "$(LIST)" "$(OUT)" \
+		--commit "$$(git rev-parse HEAD)$$(git diff --quiet HEAD || echo -dirty)" \
+		$(if $(call _cli,HEADED),--headed) \
+		$(if $(call _cli,PROXY_ENV),--proxy-env "$(PROXY_ENV)") \
+		$(if $(call _cli,SEED),--seed $(SEED))
+
+
+bench_summary:  ## Compare benchmark runs site by site. Usage: make bench_summary RUNS="dir1 dir2 dir3"
+	@if [ -z "$(RUNS)" ]; then echo "Error: RUNS required. Usage: make bench_summary RUNS=\"dir1 dir2\""; exit 1; fi
+	uv run python -m polyfetch_scrape.contrib.bench summary $(RUNS)
 
 
 demo_tiers:  ## Exemplify all 3 fallback tiers: httpx/curl_cffi JA3 diff + patchright render+shot
