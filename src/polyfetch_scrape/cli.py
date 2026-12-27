@@ -1106,6 +1106,43 @@ def _dangling_symlink(path: Path | None) -> Path | None:
     return None
 
 
+_MEMINFO = Path("/proc/meminfo")
+# One shared machine's observation (#183): Chromium launches got unreliable below this.
+_LOW_MEMORY_GIB = 2.0
+
+
+def _available_memory_gib() -> float | None:
+    """``MemAvailable`` from ``/proc/meminfo`` in GiB, or ``None`` off Linux or when the
+    line is missing or malformed. Host-wide: a cgroup limit below it is not seen."""
+    try:
+        lines = _MEMINFO.read_text().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    for line in lines:
+        key, _, rest = line.partition(":")
+        if key == "MemAvailable":
+            value = rest.split()
+            if value and value[0].isascii() and value[0].isdigit():
+                return int(value[0]) / 1024**2  # the kernel's "kB" is KiB
+    return None
+
+
+def _report_memory() -> None:
+    """Advisory memory line for ``doctor`` (#183); never changes its exit code."""
+    available = _available_memory_gib()
+    if available is None:
+        return
+    gib = int(available * 10) / 10  # cut, not rounded: 1.99 must not print as 2.0
+    if gib < _LOW_MEMORY_GIB:
+        typer.echo(
+            f"memory: {gib:.1f} GiB available — below {_LOW_MEMORY_GIB:.0f} GiB, "
+            "Chromium may fail to start or crash mid-page",
+            err=True,
+        )
+    else:
+        typer.echo(f"memory: {gib:.1f} GiB available")
+
+
 def _create_link_target(path: Path, link: Path) -> None:
     """``mkdir -p`` the resolved target of a dangling symlink on ``path`` (#315); exit 1
     with the reason when it can't be created (a symlink loop, no permission)."""
@@ -1137,11 +1174,13 @@ def doctor(
     Exits non-zero when Chromium is unavailable (and ``--fix`` was not given, or the install
     failed) so borrowed-venv consumers can gate their e2e on ``polyfetch doctor``. On musl
     (Alpine) the browser tier is unsupported outright — reported before probing, since no
-    ``--fix`` can install a wheel that does not exist (#197).
+    ``--fix`` can install a wheel that does not exist (#197). Available memory is printed
+    first, with a warning below 2 GiB; it never changes the exit code (#183).
     """
     if is_musl():
         typer.echo(f"chromium: unsupported platform — {MUSL_UNSUPPORTED_MSG}", err=True)
         raise typer.Exit(1)
+    _report_memory()
     error = chromium_launch_error(headless=not headed)
     if error is None:
         typer.echo("chromium: ok")
