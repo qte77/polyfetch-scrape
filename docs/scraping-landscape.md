@@ -105,21 +105,29 @@ Three of the eleven carry no stable marker (two block pages served as `200` with
 
 String's [web-data-frontier-benchmark](https://github.com/usestring/web-data-frontier-benchmark) (MIT) publishes 100 URLs, each with a text the page should contain. We ran polyfetch's default chain against that list at upstream commit `b1094d5`, using our own script and only their URL list and pass rule. The pass rule: a `2xx` status and the expected text found in the body, ignoring case.
 
-**Setup, the same for every run:** dev container with one datacenter IP; `fetch(url, retry=RetryPolicy(max_attempts=1), timeout=60)`, i.e. the full chain httpx → curl_cffi → patchright (headless); one attempt per URL; 3 workers. Only scores and counts are published here, no page bodies.
+**Setup, the same for every run:** dev container with one datacenter IP; `fetch(url, retry=RetryPolicy(max_attempts=1), timeout=60)`, i.e. the full chain httpx → curl_cffi → patchright; one attempt per URL; 3 workers. The browser runs headless unless the Mode column says headed. Only scores and counts are published here, no page bodies. From run 5 on, the runs use `make bench` (see [CONTRIBUTING](../CONTRIBUTING.md)), which records versions, commit, the list's checksum and the shuffle seed.
 
-| Run | Date | polyfetch | Score | Passes by the tier that returned them: httpx / curl_cffi / patchright |
-|---|---|---|---|---|
-| 1 | 2026-12-11 | before #387 | 15/100 | 13 / 2 / 0 |
-| 2 | 2026-12-14 | `4242f7c` (with #387) | 16/100 | 13 / 3 / 0 |
-| 3 | 2026-12-17 | v0.15.1 (with #406) | **23/100** | 19 / 4 / 0 |
+| Run | Date | polyfetch | Mode | Score | Passes by the tier that returned them: httpx / curl_cffi / patchright |
+|---|---|---|---|---|---|
+| 1 | 2026-12-11 | before #387 | headless | 15/100 | 13 / 2 / 0 |
+| 2 | 2026-12-14 | `4242f7c` (with #387) | headless | 16/100 | 13 / 3 / 0 |
+| 3 | 2026-12-17 | v0.15.1 (with #406) | headless | 23/100 | 19 / 4 / 0 |
+| 4 | 2026-12-26 | v0.19.0 | headless | **24/100** | 20 / 4 / 0 |
+| 5a | 2026-12-27 | `a4eea8a` (v0.19.0 + `make bench`) | headless | **24/100** | 20 / 4 / 0 |
+| 5b | 2026-12-27 | `a4eea8a` | headed | 22/100 | 18 / 3 / 1 |
+| 5c | 2026-12-27 | `a4eea8a` | headless | 22/100 | 19 / 3 / 0 |
+| 5d | 2026-12-27 | `a4eea8a` | headless | 22/100 | 19 / 3 / 0 |
 
 All counts in this section use the pass rule above (case ignored).
 
 - **Effect of [#387](https://github.com/qte77/polyfetch-scrape/issues/387)** (small `2xx` challenge pages count as a [soft block](glossary.md#soft-block)): `2xx` responses returned as success without the expected text fell from 13 in run 1 to 5 in run 2. It did not move the score; the one extra pass in run 2 was a site that answered differently that day.
 - **Effect of [#406](https://github.com/qte77/polyfetch-scrape/issues/406)** (httpx and curl_cffi follow redirects): runs that ended on a `3xx` fell from 16 in run 2 to 1 in run 3, and 7 of those sites now pass. Sites also changed in both directions between the two runs, so not all of the 7-point gain is #406.
 - **Run 3, the 77 URLs that did not pass:** 62 raised an error (`FingerprintBlock` 44, `FetchError` 12, `AuthRequired` 5, `LegalBlock` 1; see [USING.md](../USING.md#errors--exit-codes)), 14 returned a `2xx` without the expected text, and 1 ended on a redirect.
-- **No pass came from the browser tier** in any run (0 of 100 each time).
-- **Stricter reading:** 14 of the 23 run-3 passes contain the word `captcha` or a DataDome marker somewhere in otherwise real content; counting those as failures leaves 9.
+- **Runs 5a–5d, noise on one commit:** four runs of the same code within 14 hours, interleaved headless, headed, headless, headless, each in a new shuffled order. Scores 24, 22, 22, 22. 21 sites passed in all four runs, 75 in none, and 4 in one to three. So a difference of about 2 points between two runs is noise, not a code change.
+- **Headed made no measurable difference.** Run 5b (headed, under a virtual display) scored 22, like the two headless runs after it. Its one browser-tier pass is the first in any run; the browser tier gave no pass in any other run.
+- **Run 5a, the 76 URLs that did not pass:** 64 raised an error (`FingerprintBlock` 47, `FetchError` 11, `AuthRequired` 5, `LegalBlock` 1), 11 returned a `2xx` without the expected text, and 1 ended on a redirect. Runs 5c and 5d look the same within one or two URLs per category.
+- **No pass is a challenge page.** From run 4 on, each page is also checked for polyfetch's structural challenge markers (without their size cap) and for typical challenge-page titles. No pass in runs 4–5d matched. An earlier version of this section counted 14 run-3 passes as doubtful because the word `captcha` or a DataDome marker appeared somewhere in the page; those were mentions in real content, not challenge pages.
+- **Next measurement:** the same runs through one residential proxy, to tell IP reputation apart from the client fingerprint behind the `FingerprintBlock` failures. Not run yet.
 
 > Point-in-time, one datacenter IP. Site-side drift between runs was about as large as the polyfetch changes, so read the differences as indicative. Not comparable with String's own published scores, which use residential IPs, 5 attempts and vendor APIs. Re-run before relying on these numbers.
 
