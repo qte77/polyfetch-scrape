@@ -59,7 +59,7 @@ A `Location` that can't be parsed (a broken IPv6 host, a port out of range) rais
 
 **`proxy` sends every tier through one forward proxy** ([#228](https://github.com/qte77/polyfetch-scrape/issues/228)). Only `http://[user:password@]host[:port]` is accepted (default port 80); an `https://` target still goes end to end through a `CONNECT` tunnel. The URL is parsed once and the credentials are passed to each library in their own fields, never inside a URL, and no error message repeats the proxy URL. With `proxy` set, `HTTP(S)_PROXY` and `NO_PROXY` are ignored. Redirect hops still pass the SSRF check before they are fetched, and that check resolves names with your local DNS, not through the proxy. So the proxy changes the exit IP but does not hide which names you look up, and a hop the local resolver maps to an internal address is refused. It is a passthrough only: no rotation, no pools. Refused with a `FetchError` before any request:
 
-- an `https://`, `socks5://` or otherwise malformed proxy URL;
+- an `https://`, `socks5://` or otherwise malformed proxy URL (for a SOCKS5 or TLS proxy, put a local converter in front, see [USING.md](../USING.md#bot-checks-and-challenges); native support is [#490](https://github.com/qte77/polyfetch-scrape/issues/490));
 - `pinned_ip`/`pinned_host`: the proxy would resolve the name and defeat the pin;
 - `RenderOptions(block_internal=True)`: the browser already goes through its own pinning proxy. Pass `block_internal=False` to use your proxy without that guard;
 - a proxy flag in `RenderOptions.browser_args` (`--proxy-server`, `--proxy-pac-url`, `--no-proxy-server`): pass the proxy once;
