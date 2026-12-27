@@ -80,7 +80,7 @@ the lanes serially in the main session with the same worktrees and map.
 ```text
 You implement one lane of plan 012 in the repo polyfetch-scrape. Work only in the git
 worktree <path> (branch <branch>, already created from origin/main). Read
-docs/plans/012-bulk-max-bytes-launch-hint.md, sections "Rules (all lanes)" and your lane's
+docs/plans/archive/012-bulk-max-bytes-launch-hint.md, sections "Rules (all lanes)" and your lane's
 row in "Lanes", plus CONTRIBUTING.md "Tooling discipline". Your files and anchors:
 <lane map rows>. Steps: make setup_dev; write the failing test first and show it fail;
 implement; make validate until green (redirect the output to
