@@ -29,6 +29,7 @@ from urllib.parse import urlsplit
 import typer
 
 from polyfetch_scrape._backends import has_challenge_body
+from polyfetch_scrape._backends.patchright_backend import chromium_launch_error
 from polyfetch_scrape.client import fetch
 from polyfetch_scrape.errors import FetchError
 from polyfetch_scrape.render_options import RenderOptions
@@ -289,6 +290,16 @@ def run_cmd(
     list_bytes = list_path.read_bytes()
     entries = parse_list(list_bytes.decode("utf-8"))
     random.Random(seed).shuffle(entries)  # noqa: S311 - order, not secrets
+    # Without a browser every browser-tier fetch fails, and the score looks merely low.
+    launch_error = chromium_launch_error(headless=not headed)
+    if launch_error is not None:
+        reason = (str(launch_error).splitlines() or [type(launch_error).__name__])[0]
+        typer.echo(
+            "Chromium did not start, so the browser tier would fail every URL; "
+            f"run `make doctor` (headed: under `xvfb-run -a`): {reason}",
+            err=True,
+        )
+        raise typer.Exit(2)
 
     def fetch_fn(url: str) -> Response:
         return fetch(

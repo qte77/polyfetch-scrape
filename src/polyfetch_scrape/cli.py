@@ -16,7 +16,11 @@ import typer
 from patchright.sync_api import Error as PwError
 
 from polyfetch_scrape._backends import FingerprintBlock
-from polyfetch_scrape._backends.patchright_backend import available_devices, is_no_display_error
+from polyfetch_scrape._backends.patchright_backend import (
+    available_devices,
+    chromium_launch_error,
+    is_no_display_error,
+)
 from polyfetch_scrape._platform import MUSL_UNSUPPORTED_MSG, is_musl
 from polyfetch_scrape.client import DEFAULT_MAX_BYTES, Browser, Tier, fetch
 from polyfetch_scrape.errors import AuthRequired, FetchError, GoneError, LegalBlock
@@ -1060,25 +1064,6 @@ def devices() -> None:
         typer.echo(name)
 
 
-def _chromium_launch_error(  # pragma: no cover - launches a real browser
-    headless: bool = True,
-) -> Exception | None:
-    """``None`` if Chromium launches; otherwise the launch error, for `doctor` to classify.
-
-    A local, network-free probe: launch and immediately close a Patchright Chromium.
-    ``headless=False`` probes a headed launch instead (#190) — handy to verify a display
-    (e.g. `xvfb-run -a`) is actually usable, not just that the binary is installed.
-    """
-    from patchright.sync_api import sync_playwright
-
-    try:
-        with sync_playwright() as pw:
-            pw.chromium.launch(headless=headless).close()
-    except Exception as exc:
-        return exc
-    return None
-
-
 def _install_chromium() -> int:  # pragma: no cover - shells out to the patchright installer
     """Install Patchright's Chromium (``patchright install chromium``); return its exit code."""
     return subprocess.run(
@@ -1157,7 +1142,7 @@ def doctor(
     if is_musl():
         typer.echo(f"chromium: unsupported platform — {MUSL_UNSUPPORTED_MSG}", err=True)
         raise typer.Exit(1)
-    error = _chromium_launch_error(headless=not headed)
+    error = chromium_launch_error(headless=not headed)
     if error is None:
         typer.echo("chromium: ok")
         return
