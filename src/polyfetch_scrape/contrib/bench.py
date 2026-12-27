@@ -29,7 +29,7 @@ from urllib.parse import urlsplit
 import typer
 
 from polyfetch_scrape._backends import has_challenge_body
-from polyfetch_scrape.cli import chromium_launch_error
+from polyfetch_scrape._backends.patchright_backend import chromium_launch_error
 from polyfetch_scrape.client import fetch
 from polyfetch_scrape.errors import FetchError
 from polyfetch_scrape.render_options import RenderOptions
@@ -282,6 +282,14 @@ def run_cmd(
         raise typer.BadParameter(f"{proxy_env} is unset or empty", param_hint="--proxy-env")
     if out_dir.exists() and any(out_dir.iterdir()):
         raise typer.BadParameter(f"not empty, use a new directory: {out_dir}", param_hint="OUT_DIR")
+    parts = urlsplit(proxy) if proxy else None
+    redact = tuple(s for s in (proxy, parts.password, parts.hostname) if s) if parts else ()
+    mode = ("headed" if headed else "headless") + ("+proxy" if proxy else "")
+    render = RenderOptions(headless=False) if headed else None
+    seed = random.randrange(2**32) if seed is None else seed  # noqa: S311 - order, not secrets
+    list_bytes = list_path.read_bytes()
+    entries = parse_list(list_bytes.decode("utf-8"))
+    random.Random(seed).shuffle(entries)  # noqa: S311 - order, not secrets
     # Without a browser every browser-tier fetch fails, and the score looks merely low.
     launch_error = chromium_launch_error(headless=not headed)
     if launch_error is not None:
@@ -292,14 +300,6 @@ def run_cmd(
             err=True,
         )
         raise typer.Exit(2)
-    parts = urlsplit(proxy) if proxy else None
-    redact = tuple(s for s in (proxy, parts.password, parts.hostname) if s) if parts else ()
-    mode = ("headed" if headed else "headless") + ("+proxy" if proxy else "")
-    render = RenderOptions(headless=False) if headed else None
-    seed = random.randrange(2**32) if seed is None else seed  # noqa: S311 - order, not secrets
-    list_bytes = list_path.read_bytes()
-    entries = parse_list(list_bytes.decode("utf-8"))
-    random.Random(seed).shuffle(entries)  # noqa: S311 - order, not secrets
 
     def fetch_fn(url: str) -> Response:
         return fetch(

@@ -189,6 +189,24 @@ def is_no_display_error(exc: BaseException) -> bool:
     return "XServer" in text or "Missing X server" in text
 
 
+def chromium_launch_error(  # pragma: no cover - launches a real browser
+    headless: bool = True,
+) -> Exception | None:
+    """``None`` if Chromium launches; otherwise the launch error, for `doctor` to classify.
+
+    A local, network-free probe: launch and immediately close a Patchright Chromium.
+    ``headless=False`` probes a headed launch instead (#190) — handy to verify a display
+    (e.g. `xvfb-run -a`) is actually usable, not just that the binary is installed.
+    The bench contrib runs it before the first URL (#368).
+    """
+    try:
+        with sync_playwright() as pw:
+            pw.chromium.launch(headless=headless).close()
+    except Exception as exc:
+        return exc
+    return None
+
+
 _ENV_PROXY_VARS = ("http_proxy", "https_proxy", "all_proxy", "socks_server")
 
 
