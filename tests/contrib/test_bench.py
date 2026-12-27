@@ -121,6 +121,17 @@ def test_safe_name_keeps_a_body_file_inside_the_output_dir(name: str, expected: 
     assert safe_name(name) == expected
 
 
+def test_safe_name_stays_under_the_file_name_limit() -> None:
+    assert len(safe_name("x" * 300)) == 100
+
+
+def test_parse_list_refuses_two_entries_sharing_a_file_name() -> None:
+    text = _LIST.replace('name: "gamma"', 'name: "beta_two"')
+
+    with pytest.raises(ValueError, match="same file name"):
+        parse_list(text)
+
+
 # --- passed / is_challenge ----------------------------------------------------------------
 
 
@@ -189,13 +200,38 @@ def test_run_records_each_url_and_writes_its_body(tmp_path: Path) -> None:
     assert (tmp_path / "bodies" / "beta_two.bin").read_bytes() == b"<p>no</p>"
 
 
+def test_run_redacts_the_proxy_from_an_error(tmp_path: Path) -> None:
+    def fake_fetch(url: str) -> Response:
+        raise FetchError("connect to proxy.example:8080 refused")
+
+    records = run(_entries(), fake_fetch, tmp_path, workers=1, redact=("proxy.example",))
+
+    assert records[0]["error"] == "connect to <proxy>:8080 refused"
+
+
+def test_run_records_an_unexpected_error_instead_of_losing_the_run(tmp_path: Path) -> None:
+    def fake_fetch(url: str) -> Response:
+        if url == "https://gamma.example/":
+            raise RuntimeError("backend bug")
+        return _resp(body=b"nothing", url=url)
+
+    records = run(_entries(), fake_fetch, tmp_path, workers=1)
+
+    assert records[2]["error_type"] == "RuntimeError"
+    assert records[2]["passed"] is False
+    assert records[0]["status"] == 200
+
+
 # --- summarize ----------------------------------------------------------------------------
 
 
-def _write_run(path: Path, passes: dict[str, bool], mode: str = "headless") -> Path:
+def _write_run(
+    path: Path, passes: dict[str, bool], mode: str = "headless", list_sha256: str = "aa"
+) -> Path:
     path.mkdir()
     records = [{"name": n, "passed": p} for n, p in passes.items()]
-    (path / "results.json").write_text(json.dumps({"meta": {"mode": mode}, "results": records}))
+    meta = {"mode": mode, "list_sha256": list_sha256}
+    (path / "results.json").write_text(json.dumps({"meta": meta, "results": records}))
     return path
 
 
@@ -220,6 +256,14 @@ def test_summarize_refuses_runs_over_different_lists(tmp_path: Path) -> None:
     b = _write_run(tmp_path / "b", {"s2": True})
 
     with pytest.raises(ValueError, match="same sites"):
+        summarize([a, b])
+
+
+def test_summarize_refuses_runs_over_different_list_files(tmp_path: Path) -> None:
+    a = _write_run(tmp_path / "a", {"s1": True}, list_sha256="aa")
+    b = _write_run(tmp_path / "b", {"s1": True}, list_sha256="bb")
+
+    with pytest.raises(ValueError, match="same list"):
         summarize([a, b])
 
 
@@ -271,6 +315,48 @@ def test_run_command_writes_results_with_metadata(
     render = seen[0]["render"]
     assert isinstance(render, RenderOptions)
     assert render.headless is False
+
+
+def _no_fetch(url: str, **kwargs: object) -> Response:
+    raise AssertionError("a refused run must not fetch")
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_run_command_refuses_a_proxy_env_that_is_unset_or_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str | None
+) -> None:
+    monkeypatch.setattr("polyfetch_scrape.contrib.bench.fetch", _no_fetch)
+    if value is None:
+        monkeypatch.delenv("BENCH_TEST_PROXY", raising=False)
+    else:
+        monkeypatch.setenv("BENCH_TEST_PROXY", value)
+    list_path = tmp_path / "list.ts"
+    list_path.write_text(_LIST)
+
+    result = CliRunner().invoke(
+        app, ["run", str(list_path), str(tmp_path / "out"), "--proxy-env", "BENCH_TEST_PROXY"]
+    )
+
+    assert result.exit_code == 2
+    assert "BENCH_TEST_PROXY" in result.output
+    assert not (tmp_path / "out").exists()
+
+
+def test_run_command_refuses_an_output_dir_that_is_not_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("polyfetch_scrape.contrib.bench.fetch", _no_fetch)
+    list_path = tmp_path / "list.ts"
+    list_path.write_text(_LIST)
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "results.json").write_text("{}")
+
+    result = CliRunner().invoke(app, ["run", str(list_path), str(out)])
+
+    assert result.exit_code == 2
+    assert "not empty" in result.output
+    assert (out / "results.json").read_text() == "{}"
 
 
 def test_summary_command_prints_the_summary_as_json(tmp_path: Path) -> None:
