@@ -1060,7 +1060,7 @@ def devices() -> None:
         typer.echo(name)
 
 
-def _chromium_launch_error(  # pragma: no cover - launches a real browser
+def chromium_launch_error(  # pragma: no cover - launches a real browser
     headless: bool = True,
 ) -> Exception | None:
     """``None`` if Chromium launches; otherwise the launch error, for `doctor` to classify.
@@ -1157,7 +1157,7 @@ def doctor(
     if is_musl():
         typer.echo(f"chromium: unsupported platform — {MUSL_UNSUPPORTED_MSG}", err=True)
         raise typer.Exit(1)
-    error = _chromium_launch_error(headless=not headed)
+    error = chromium_launch_error(headless=not headed)
     if error is None:
         typer.echo("chromium: ok")
         return
