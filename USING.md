@@ -241,7 +241,7 @@ If the cache path (or a parent such as `~/.cache`) is a symlink into a wiped dir
 
 After a patchright upgrade (e.g. 1.63 = Chromium 153), run `polyfetch doctor --fix` again: a newer patchright needs its matching Chromium build.
 
-**Memory.** On Linux, `doctor` also prints the memory available (`MemAvailable` from `/proc/meminfo`) and warns below 2 GiB; the warning never changes its exit code. The 2 GiB figure comes from one shared machine, where Chromium launches and renders got unreliable below it ([#183](https://github.com/qte77/polyfetch-scrape/issues/183)); it is a rough guide, not a measured minimum. The figure is host-wide: a container or cgroup memory limit below it, or a `ulimit -v`, is not seen. If renders fail or the browser crashes mid-page, free memory, run fewer `bulk` workers, or keep the job off the browser with `--max-tier curl_cffi`.
+**Memory.** On glibc Linux (on musl it stops earlier, see above), `doctor` also prints the memory available (`MemAvailable` from `/proc/meminfo`) and warns below 2 GiB; the warning never changes its exit code. The 2 GiB figure comes from one shared machine, where Chromium launches and renders got unreliable below it ([#183](https://github.com/qte77/polyfetch-scrape/issues/183)); it is a rough guide, not a measured minimum. The figure is host-wide: a container or cgroup memory limit below it, or a `ulimit -v`, is not seen. If renders fail or the browser crashes mid-page, free memory, run fewer `bulk` workers, or keep the job off the browser with `--max-tier curl_cffi`.
 
 ## Bot checks and challenges
 

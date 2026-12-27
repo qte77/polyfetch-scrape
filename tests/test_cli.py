@@ -1065,14 +1065,14 @@ def _fake_meminfo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, available_kb:
 
 def test_doctor_reports_available_memory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The memory line is advisory: printed, no warning above 2 GiB, exit unchanged (#183)."""
-    _fake_meminfo(tmp_path, monkeypatch, 3_648_888)  # 3.48 GiB
+    _fake_meminfo(tmp_path, monkeypatch, 3_648_888)  # 3.48 GiB, printed cut to 3.4
     monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
     monkeypatch.setattr("polyfetch_scrape.cli.chromium_launch_error", lambda headless=True: None)
 
     result = runner.invoke(app, ["doctor"])
 
     assert result.exit_code == 0
-    assert "memory: 3.5 GiB available" in result.stdout
+    assert "memory: 3.4 GiB available" in result.stdout
     assert "below" not in result.output
 
 
@@ -1089,6 +1089,20 @@ def test_doctor_warns_on_low_memory_without_changing_the_exit_code(
     assert "memory: 1.0 GiB available" in result.stderr
     assert "below 2 GiB" in result.stderr
     assert "chromium: ok" in result.stdout
+
+
+def test_doctor_memory_just_under_the_threshold_never_reads_as_2_gib(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """1.99 GiB must not print "2.0 GiB … below 2 GiB": the figure is cut, not rounded up."""
+    _fake_meminfo(tmp_path, monkeypatch, 2_090_000)  # 1.993 GiB
+    monkeypatch.setattr("polyfetch_scrape.cli.is_musl", lambda: False)
+    monkeypatch.setattr("polyfetch_scrape.cli.chromium_launch_error", lambda headless=True: None)
+
+    result = runner.invoke(app, ["doctor"])
+
+    assert "memory: 1.9 GiB available" in result.stderr
+    assert "below 2 GiB" in result.stderr
 
 
 def test_doctor_reports_memory_on_the_failure_path_too(
@@ -1109,8 +1123,8 @@ def test_doctor_reports_memory_on_the_failure_path_too(
 
 @pytest.mark.parametrize(
     "content",
-    [None, "MemTotal: 8131852 kB\n", "MemAvailable: lots kB\n"],
-    ids=["no-file", "no-memavailable", "malformed"],
+    [None, "MemTotal: 8131852 kB\n", "MemAvailable: lots kB\n", "MemAvailable: \u00b2 kB\n"],
+    ids=["no-file", "no-memavailable", "malformed", "superscript-digit"],
 )
 def test_doctor_skips_the_memory_line_when_meminfo_is_unreadable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str | None

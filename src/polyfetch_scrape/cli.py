@@ -1116,22 +1116,23 @@ def _available_memory_gib() -> float | None:
     line is missing or malformed. Host-wide: a cgroup limit below it is not seen."""
     try:
         lines = _MEMINFO.read_text().splitlines()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
     for line in lines:
         key, _, rest = line.partition(":")
         if key == "MemAvailable":
             value = rest.split()
-            if value and value[0].isdigit():
+            if value and value[0].isascii() and value[0].isdigit():
                 return int(value[0]) / 1024**2  # the kernel's "kB" is KiB
     return None
 
 
 def _report_memory() -> None:
     """Advisory memory line for ``doctor`` (#183); never changes its exit code."""
-    gib = _available_memory_gib()
-    if gib is None:
+    available = _available_memory_gib()
+    if available is None:
         return
+    gib = int(available * 10) / 10  # cut, not rounded: 1.99 must not print as 2.0
     if gib < _LOW_MEMORY_GIB:
         typer.echo(
             f"memory: {gib:.1f} GiB available — below {_LOW_MEMORY_GIB:.0f} GiB, "
