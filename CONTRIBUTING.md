@@ -63,6 +63,7 @@
 | `make bench LIST=... OUT=dir [HEADED=1] [PROXY_ENV=VAR] [SEED=N]` | Benchmark the fallback chain on String's 100-URL list (`bench` contrib, [#368](https://github.com/qte77/polyfetch-scrape/issues/368)) | Needs network; opt-in, never in `validate` or CI. `LIST` is the upstream `sb-tests.ts`, kept outside the repo. `OUT` (a new or empty directory outside the repo) gets `results.json` (versions, commit, list sha256, per-URL result) and the bodies. `PROXY_ENV` names an env var holding the proxy URL, which is never recorded. Before the first URL it checks that Chromium starts (headed with `HEADED=1`) and stops with exit 2 if not; run `make doctor`, e.g. after a container reset emptied the browser cache |
 | `make bench_summary RUNS="dir1 dir2 dir3"` | Compare benchmark runs site by site | Prints each run's score, sites gained or lost against the first run, and how many sites passed in 0..n runs |
 | `make render [URL=... ] [OUT=dir] [DEVICE=name] [COLOR_SCHEME=light\|dark] [VIDEO_OUT=dir]` | Render a dynamic page + screenshot via Patchright; also demos device/color-scheme emulation + video recording | Wraps `examples/render_screenshot.py`; needs `make setup_browsers` |
+| `make screencast [OUT=path]` | Re-record the README screencast GIF (`assets/usage.gif`) | Wraps `examples/navigate_screencast.py` with Pillow; needs network and `make setup_browsers` |
 | `make docker_build [DOCKER_IMAGE=name:tag]` | Build the `polyfetch` container target | Needs Docker; see [`USING.md`](USING.md#container-image) |
 | `make docker_smoke` | Build, then run doctor, headed doctor under xvfb, a non-root check and one fixture fetch per tier inside the image | Needs Docker; run by `docker.yml`, which never pushes |
 | `make help` | Show all recipes | |
@@ -134,7 +135,7 @@ Per PR, add a changelog fragment (`make changelog_new`) instead of editing `CHAN
 - **Mocks** use `spec=RealClass` on third-party types; never mock internal functions in the same module
 - **No `print()`** in `src/`; use return values or raise
 - **No bare `except:`**; catch the specific exception
-- **Backend modules in `_backends/`** are private; only `polyfetch_scrape.{fetch, Response, RetryPolicy, FetchError}` are public
+- **Backend modules in `_backends/`** are private; public names are the ones `polyfetch_scrape.__all__` exports, and what callers may rely on is listed in [USING.md → Stable surface](USING.md#stable-surface-what-you-may-depend-on)
 - **Add deps via `uv add ...`** (or `uv add --group dev ...`); never edit `[project.dependencies]` by hand without re-locking via `uv sync`
 
 For deeper architecture see [`docs/architecture.md`](docs/architecture.md); for the staged roadmap see [`docs/roadmap.md`](docs/roadmap.md). For empirical anti-bot findings (with first-party citations), see [`docs/scraping-landscape.md`](docs/scraping-landscape.md).
