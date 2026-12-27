@@ -279,7 +279,14 @@ def test_run_command_writes_results_with_metadata(
         seen.append(kwargs)
         return _resp(body=b'alpha "quoted" item beta item on a second line "sku":"0042"')
 
+    probed: list[bool] = []
+
+    def fake_launch_error(headless: bool = True) -> Exception | None:
+        probed.append(headless)
+        return None
+
     monkeypatch.setattr("polyfetch_scrape.contrib.bench.fetch", fake_fetch)
+    monkeypatch.setattr("polyfetch_scrape.contrib.bench.chromium_launch_error", fake_launch_error)
     monkeypatch.setenv("BENCH_TEST_PROXY", "http://user:secret@proxy.example:8080")
     list_path = tmp_path / "list.ts"
     list_path.write_text(_LIST)
@@ -315,6 +322,7 @@ def test_run_command_writes_results_with_metadata(
     render = seen[0]["render"]
     assert isinstance(render, RenderOptions)
     assert render.headless is False
+    assert probed == [False]
 
 
 def _no_fetch(url: str, **kwargs: object) -> Response:
@@ -357,6 +365,25 @@ def test_run_command_refuses_an_output_dir_that_is_not_empty(
     assert result.exit_code == 2
     assert "not empty" in result.output
     assert (out / "results.json").read_text() == "{}"
+
+
+def test_run_command_refuses_to_start_when_chromium_does_not_launch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("polyfetch_scrape.contrib.bench.fetch", _no_fetch)
+    monkeypatch.setattr(
+        "polyfetch_scrape.contrib.bench.chromium_launch_error",
+        lambda headless=True: RuntimeError("Executable doesn't exist at /x\nmore detail"),
+    )
+    list_path = tmp_path / "list.ts"
+    list_path.write_text(_LIST)
+
+    result = CliRunner().invoke(app, ["run", str(list_path), str(tmp_path / "out")])
+
+    assert result.exit_code == 2
+    assert "make doctor" in result.output
+    assert "Executable doesn't exist" in result.output
+    assert not (tmp_path / "out").exists()
 
 
 def test_summary_command_prints_the_summary_as_json(tmp_path: Path) -> None:
