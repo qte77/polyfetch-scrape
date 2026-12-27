@@ -195,7 +195,7 @@ def has_challenge_header(headers: Mapping[str, str] | None) -> bool:
     )
 
 
-def _has_challenge_body(status: int, body: bytes) -> bool:
+def has_challenge_body(status: int, body: bytes) -> bool:
     text = body.decode("utf-8", errors="replace")
     if any(marker.search(text) for marker in _CHALLENGE_BODY_MARKERS):
         return True
@@ -243,4 +243,4 @@ def is_suspected_soft_block(
         return True
     if len(body) > _CHALLENGE_MAX_BYTES:
         return False
-    return has_challenge_header(headers) or _has_challenge_body(status, body)
+    return has_challenge_header(headers) or has_challenge_body(status, body)
