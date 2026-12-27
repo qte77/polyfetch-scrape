@@ -15,7 +15,7 @@ description: Non-obvious patterns that prevent repeated mistakes across sprints
 
 ### Parse untrusted XML/RSS with defusedxml, never stdlib ElementTree
 
-- **Context**: Any path parsing third-party XML/RSS/Atom from an untrusted URL — a downstream source/adapter package or future feed wrapper. Core has no XML parsing today, so this is a standing/preventive rule.
+- **Context**: Any path parsing third-party XML/RSS/Atom from an untrusted URL — a downstream source/adapter package or future feed wrapper. Core parses sitemaps this way (`utils/sitemap.py`); the rule covers every new XML path too.
 - **Problem**: Python's stdlib `xml.etree.ElementTree` is vulnerable to XXE (external-entity expansion) and billion-laughs entity-expansion DoS on untrusted input — flagged by Bandit B314.
 - **Solution**: Parse untrusted XML with `defusedxml` (e.g. `defusedxml.ElementTree.fromstring`), or plain-regex extraction for trivial cases; never call `xml.etree.ElementTree` on untrusted payloads. Pairs with the AGENTS.md "Network caution" bullet.
 - **References**: AGENTS.md "Core Rules & AI Behavior → Network caution". Issue #42. (The prior in-tree example `sources/arxiv.py` was extracted from core with the arXiv wrapper.)

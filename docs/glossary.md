@@ -56,7 +56,7 @@ A browser session's cookies and localStorage saved to a JSON file. `--storage-st
 
 ### Takeover
 
-`polyfetch takeover` opens a headed window so a person can pass a bot check or log in by hand, then saves the [storage state](#storage-state) for later fetches. See [Bot checks and challenges](../USING.md#bot-checks-and-challenges).
+`polyfetch takeover` opens a headed window so a person can pass a bot check or log in by hand, then saves the [storage state](#storage-state) for later fetches, or, with `--profile DIR`, keeps the whole browser profile in that directory. See [Bot checks and challenges](../USING.md#bot-checks-and-challenges).
 
 ## Blocks
 
