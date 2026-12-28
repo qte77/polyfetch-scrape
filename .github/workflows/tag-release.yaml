@@ -1,7 +1,7 @@
 ---
 name: Tag and Release
 
-# Step 2 of 2 of the release pipeline (see README "Versioning").
+# Step 2 of 2 of the release pipeline (see CONTRIBUTING.md "Releases and versioning").
 # Fires when a version bump (from bump-version.yaml) is merged to main.
 # Tags the merge commit vX.Y.Z and publishes the GitHub Release from the
 # matching CHANGELOG section. The tag therefore always lives on main's
