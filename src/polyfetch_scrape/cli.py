@@ -1271,7 +1271,7 @@ def takeover(
         ),
     ] = 300.0,
 ) -> None:
-    """Open a headed window, let a person pass a bot check, then save the session (#59).
+    """Let a person pass a bot check in a headed window, then save the session or keep the profile.
 
     Needs a display the person can see (a desktop, X forwarding, or Xvfb with VNC); under a
     bare ``xvfb-run`` nobody can see the window. A state file is not written on failure.
