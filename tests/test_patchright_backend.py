@@ -1548,7 +1548,11 @@ def test_patchright_backend_type_verb_types_character_by_character(
     page.locator.return_value.press_sequentially.assert_called_once_with("a@b.c", delay=25)
 
 
-@pytest.mark.xfail(strict=True, reason="type verb passes no timeout= to press_sequentially, #498")
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="type verb passes no timeout= to press_sequentially, #498",
+)
 def test_patchright_backend_type_verb_passes_the_caller_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
