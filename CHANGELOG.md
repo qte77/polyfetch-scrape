@@ -13,6 +13,48 @@ Per-PR changes are staged as [scriv](https://scriv.readthedocs.io/) fragments in
 
 <!-- scriv-insert-here -->
 
+## [0.20.0] - 2026-12-29
+
+### Added
+
+- `make bench` and `make bench_summary` run and compare the #368 benchmark: the fallback chain against String's 100-URL list, read from a path you pass in (`polyfetch_scrape.contrib.bench`). A URL passes on a 2xx with no error and the expected text, ignoring case; a challenge page gets its own column instead. Each run records the polyfetch commit, package versions, the list's sha256, the mode (headless, headed, proxy) and a per-URL result. A proxy URL is read from an env var and never recorded.
+
+- `polyfetch doctor` prints the memory available on glibc Linux (`MemAvailable` from `/proc/meminfo`) before probing Chromium, and warns on stderr below 2 GiB. The line is advisory: it never changes the exit code, and it is skipped where `/proc/meminfo` can't be read. It reads host memory, so a cgroup or `ulimit -v` limit is not seen. USING.md gains a short memory note ([#183](https://github.com/qte77/polyfetch-scrape/issues/183)).
+
+- CI fails when a new commit holds an email address or phone number, in its author, message or added lines (shared `contact-data` action from `qte77/.github`; `tests/` is skipped).
+
+- Web search through an optional `[search]` extra ([ddgs](https://github.com/deedy5/ddgs)):
+  `search(query, max_results=10)` returns `SearchResult(title, url, snippet)` objects, with
+  `polyfetch search QUERY [--max N] [--json]` and `make search Q="..."`. Result URLs are not
+  fetched. See USING.md, "Search, then fetch".
+
+### Changed
+
+- `make bench` checks that Chromium starts (headed with `HEADED=1`) before it fetches anything, and stops with exit 2 and a `make doctor` hint if it doesn't. A run without a browser used to finish with a low score that looked real ([#368](https://github.com/qte77/polyfetch-scrape/issues/368)).
+
+- Finished plans 011–014 and the easter-hunt plan moved to `docs/plans/archive/`. Stale lines fixed in the roadmap, glossary, `CONTRIBUTING.md` (public names, a `make screencast` row) and plan 010, and dead `lychee.toml` excludes dropped.
+
+- Docs: the console-capture caveat and the soft-block definition now have one home in `USING.md`,
+  which the other docs link to; the `CONTRIBUTING.md` quick start is shorter.
+
+### Removed
+
+- `examples/structured_source_discovery.py`, which nothing referenced; `polyfetch discover` and `utils.discovery.discover()` cover it.
+
+- The random User-Agent pool in `utils/http_ua` (`USER_AGENTS`, `pick_user_agent`); no backend used it. `STABLE_USER_AGENT` keeps its value.
+- `examples/render_screenshot.py`. `make render` now calls `polyfetch fetch`: it requires `URL` and writes `viewport.png` to `OUT` (default `examples/screenshots/`).
+
+### Fixed
+
+- A malformed URL from a fetched page, robots.txt or sitemap (an unclosed IPv6 bracket such as `http://[oops`, a host that changes under NFKC normalisation, a port out of range) no longer aborts the whole call with a bare `ValueError`, which also lost the valid URLs around it. `discover()` skips the bad feed `href` or robots.txt `Sitemap:` line and keeps the rest. `fetch_sitemap_urls()` drops a bad child sitemap and keeps the other children; for an external seed it refuses the child before fetching it. A redirect `Location` that won't parse (on a 301, 302, 303, 307 or 308) is refused, never followed, as a `FetchError`, so these callers treat it like an absent source, and `hunt` / `polyfetch hunt` skips that URL and scans the other seeds. `fetch(..., throttle=...)` (and `polyfetch bulk --delay`) now reports a malformed URL as a `FetchError`, the same as without a throttle, so one bad line no longer stops the run ([#483](https://github.com/qte77/polyfetch-scrape/issues/483)).
+
+- Docs corrections: the scripting cookbook no longer promises page `console.*` or uncaught-JS capture on the patchright tier, and its HAR warning covers logged-in sessions; `should_retry` is documented and, with `Throttle`, listed as public; the roadmap says the TLS fallback starts on 403, not 429; `min_interval` below 0 is documented as an error; stale code comments and an issue pointer are updated.
+
+- Docs and package description no longer promise page-script console or JS-error capture: on the
+  browser tier only browser-generated console errors arrive.
+- Docs: corrected what `block_internal` covers, the public engine names, the soft block as a tier-2
+  trigger, the `easter-hunt scan` command name and the description of the default User-Agent.
+
 ## [0.19.0] - 2026-12-26
 
 ### Added
