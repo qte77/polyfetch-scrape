@@ -6,8 +6,9 @@ blends the egress with regular visitor traffic and keeps the cheap
 ``httpx`` tier viable before the orchestrator falls through to
 ``curl_cffi`` (which solves a different problem — TLS fingerprint).
 
-Background on choosing UAs:
-https://hasdata.com/blog/user-agents-for-web-scraping
+Refresh :data:`STABLE_USER_AGENT` quarterly from https://useragents.me/ — take
+the top entry of the "Most common desktop user-agents" table. Background on
+choosing UAs: https://hasdata.com/blog/user-agents-for-web-scraping
 
 To confirm which UA actually leaves the wire, fetch a header-echo endpoint and
 print the body: ``polyfetch fetch https://httpbin.org/user-agent --show-body``
