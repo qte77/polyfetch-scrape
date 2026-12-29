@@ -64,9 +64,9 @@ re-explore.
 | ~~P1~~ [x] #499 | L3 | ~~Does the `type` action ignore the caller's timeout (`press_sequentially`)?~~ Reproduced: #498 (strict xfail test) | agent | Issue + RED test opened, or a note here that it can't be reproduced |
 | ~~C4~~ [x] #502 | L4 | ~~One `no_sleep` fixture replaces 7 copies~~ | agent | PR merged; test count unchanged |
 | ~~S~~ [x] #503 | L5 | ~~`search()` + `polyfetch search` + `make search`, ddgs as `[search]` extra~~ | agent | PR merged; `make search Q="python packaging"` returns ≥1 result |
-| S? | — | Should ddgs also fetch pages (as a tier)? Recommendation: no, search only | owner | Owner answers; until then S stays search only |
-| B1 | LB | Benchmark milestone 1, steps 1–3 (no API spend) | agent | Logs in `bench-models/m1/` |
-| B2 | LB | Milestone 1 steps 4–5 (model-ID calls, pilot) | owner | Owner has exported the API key |
+| ~~S?~~ [x] owner | — | ~~Should ddgs also fetch pages (as a tier)?~~ Owner: search only | owner | Owner answers; until then S stays search only |
+| ~~B1~~ [x] | LB | ~~Benchmark milestone 1, steps 1–3 (no API spend)~~ bwrap cannot run in this container; a Landlock sandbox passed checks 2–3 instead | agent | Logs in `bench-models/m1/` |
+| B2 | LB | Milestone 1 steps 4–5 (model-ID calls, pilot) | owner | Owner has put the key in the gitignored `.env` |
 | B3 | LB | 36-run grid | owner | Owner approved the budget from the pilot; 36 `score.json` exist |
 
 ## Lanes and file ownership (what makes them parallel-safe)
