@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from polyfetch_scrape._backends import (
     REDIRECT_STATUSES,
+    Browser,
     FingerprintBlock,
     curl_backend,
     httpx_backend,
@@ -40,7 +41,6 @@ __all__ = [
     "fetch",
 ]
 
-Browser = Literal["chrome", "firefox"]
 Tier = Literal["httpx", "curl_cffi", "patchright"]
 
 _log = logging.getLogger(__name__)

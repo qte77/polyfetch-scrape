@@ -10,9 +10,11 @@ import httpx
 
 from polyfetch_scrape._backends import (
     BAD_CONTENT_ENCODING,
+    FINGERPRINT_STATUSES,
     NOT_TLS_ANSWER,
     FingerprintBlock,
     bounded_diagnostics,
+    header_value,
     is_not_tls_answer,
     is_streamed_challenge,
     is_success_status,
@@ -35,8 +37,6 @@ from polyfetch_scrape.errors import FetchError
 from polyfetch_scrape.response import Response
 from polyfetch_scrape.retry import RetryPolicy, next_delay, parse_retry_after, should_retry
 from polyfetch_scrape.utils.http_ua import STABLE_USER_AGENT
-
-_FINGERPRINT_STATUSES: frozenset[int] = frozenset({403})
 
 
 def _is_cert_verify_error(exc: BaseException) -> bool:
@@ -172,7 +172,7 @@ def _raise_failure(last: _Attempt, url: str, policy: RetryPolicy) -> NoReturn:
         raise FetchError(msg, **diag) from last.transport_error
 
     msg = f"httpx fetch failed after {policy.max_attempts} attempts ({detail}): {url}"
-    if last.retry_status in _FINGERPRINT_STATUSES or (
+    if last.retry_status in FINGERPRINT_STATUSES or (
         last.transport_error is not None and _is_tls_error(last.transport_error)
     ):
         raise FingerprintBlock(msg, **diag) from last.transport_error
@@ -260,7 +260,7 @@ def _settle(
     status = http_resp.status_code
     if not 200 <= status < 300:
         chunks = end_at_decode_error(chunks, _is_decode_error)  # #417
-    if should_retry(status, policy) or status in _FINGERPRINT_STATUSES:
+    if should_retry(status, policy) or status in FINGERPRINT_STATUSES:
         retry_after = parse_retry_after(http_resp.headers.get("retry-after"))
         resp_headers, body_excerpt = bounded_diagnostics(
             dict(http_resp.headers), read_excerpt(chunks)
@@ -270,7 +270,7 @@ def _settle(
     raise_for_terminal_status(status, url)
     if not is_success_status(status):
         raise unsuccessful_status_error(status, url, dict(http_resp.headers), read_excerpt(chunks))
-    user_agent = _header_value(request_headers, "user-agent")
+    user_agent = header_value(request_headers, "user-agent")
     if stream_to is not None:
         return _settle_streamed(
             http_resp, method, url, requested_url, user_agent, stream_to, chunks
@@ -361,17 +361,6 @@ def _pinned_connect(
     if not any(k.lower() == "host" for k in request_headers):
         request_headers = {**request_headers, "Host": ascii_host}
     return connect_url, request_headers, {"sni_hostname": ascii_host}
-
-
-def _header_value(headers: Mapping[str, str] | None, name: str) -> str | None:
-    """Case-insensitive lookup — ``headers`` may preserve the caller's own key casing."""
-    if headers is None:
-        return None
-    lname = name.lower()
-    for k, v in headers.items():
-        if k.lower() == lname:
-            return v
-    return None
 
 
 def _to_response(

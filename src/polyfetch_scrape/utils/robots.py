@@ -57,7 +57,7 @@ from dataclasses import dataclass
 from urllib.parse import quote, urlsplit
 
 from polyfetch_scrape.utils._ssrf import is_seed_internal
-from polyfetch_scrape.utils.discovery import fetch_robots_txt_status
+from polyfetch_scrape.utils.discovery import fetch_robots_txt_status, origin_of
 
 _ROBOTS_TXT_PATH = "/robots.txt"
 _UNREACHABLE_STATUS = 500  # RFC 9309 §2.3.1.4: 5xx (or no status at all) → disallow
@@ -119,7 +119,7 @@ def is_allowed(url: str, user_agent: str = "*") -> bool:
     target = url if "://" in url else f"https://{url}"
     if urlsplit(target).path == _ROBOTS_TXT_PATH:
         return True  # RFC 9309 §2.2.2
-    result = fetch_robots_txt_status(_origin(target), is_seed_internal(target))
+    result = fetch_robots_txt_status(origin_of(target), is_seed_internal(target))
     if result.text is None:
         return not _is_unreachable(result.status)
     groups = _parse_groups(result.text)
@@ -223,8 +223,3 @@ def _is_unreachable(status: int | None) -> bool:
     4xx/404) means the crawler MAY access everything.
     """
     return status is None or status >= _UNREACHABLE_STATUS
-
-
-def _origin(url: str) -> str:
-    parts = urlsplit(url)
-    return f"{parts.scheme}://{parts.netloc}"

@@ -12,6 +12,7 @@ status, or raises FetchError for any other terminal failure after exhausting ret
 
 import re
 from collections.abc import Mapping
+from typing import Literal
 from urllib.parse import urljoin
 
 from polyfetch_scrape.errors import AuthRequired, FetchError, GoneError, LegalBlock
@@ -19,6 +20,23 @@ from polyfetch_scrape.errors import AuthRequired, FetchError, GoneError, LegalBl
 
 class FingerprintBlock(FetchError):  # noqa: N818 — control-flow sentinel, never surfaced to callers
     """Signal to the orchestrator that the next backend should be tried."""
+
+
+Browser = Literal["chrome", "firefox"]
+
+# Statuses every tier reads as a fingerprint block; 429 is not one, it retries.
+FINGERPRINT_STATUSES: frozenset[int] = frozenset({403})
+
+
+def header_value(headers: Mapping[str, str] | None, name: str) -> str | None:
+    """Case-insensitive lookup — ``headers`` may preserve the caller's own key casing."""
+    if headers is None:
+        return None
+    lname = name.lower()
+    for k, v in headers.items():
+        if k.lower() == lname:
+            return v
+    return None
 
 
 # #399: OpenSSL (httpx, "[SSL: WRONG_VERSION_NUMBER]") and BoringSSL (curl_cffi, curl error 35
