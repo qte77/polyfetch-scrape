@@ -40,7 +40,7 @@ A virtual X display that draws into memory, so a headed browser can run on a mac
 
 ### CDP
 
-The Chrome DevTools Protocol: how DevTools, and automation tools such as Playwright, inspect and control Chromium. `render_session().page` gives you the network and screenshot parts of that surface; for console messages see [DevTools capture](../USING.md#devtools-capture-network-browser-console-errors).
+The Chrome DevTools Protocol: how DevTools, and automation tools such as Playwright, inspect and control Chromium. `render_session().page` gives you that surface (network, screenshots, tracing); for console messages see [DevTools capture](../USING.md#devtools-capture-network-browser-console-errors).
 
 ### Isolated world
 
