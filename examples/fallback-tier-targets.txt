@@ -53,7 +53,7 @@ https://bot.sannysoft.com/
 # --- Ceiling: hardest ToS-safe — 403s ALL tiers, incl. headless Chromium ---
 # These anti-bot / Cloudflare challenge pages return 403 to httpx, curl_cffi, AND
 # headless Patchright (empirically verified — FetchError at status=403 every tier).
-# They require a HEADED real browser / human takeover; see issue #59. robots allows
-# them — they exist precisely to be tried.
+# They require a HEADED real browser / human takeover: see `polyfetch takeover` and
+# `fetch --manual` in USING.md. robots allows them — they exist precisely to be tried.
 https://www.scrapingcourse.com/antibot-challenge
 https://www.scrapingcourse.com/cloudflare-challenge

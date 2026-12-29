@@ -3,7 +3,7 @@ import time
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 from curl_cffi import requests as curl_requests
@@ -11,9 +11,12 @@ from curl_cffi.const import CurlECode, CurlOpt
 
 from polyfetch_scrape._backends import (
     BAD_CONTENT_ENCODING,
+    FINGERPRINT_STATUSES,
     NOT_TLS_ANSWER,
+    Browser,
     FingerprintBlock,
     bounded_diagnostics,
+    header_value,
     is_not_tls_answer,
     is_streamed_challenge,
     is_success_status,
@@ -35,10 +38,6 @@ from polyfetch_scrape._backends._stream import (
 from polyfetch_scrape.errors import FetchError
 from polyfetch_scrape.response import Response
 from polyfetch_scrape.retry import RetryPolicy, next_delay, parse_retry_after, should_retry
-
-Browser = Literal["chrome", "firefox"]
-
-_FINGERPRINT_STATUSES: frozenset[int] = frozenset({403})
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,7 +116,7 @@ def attempt(
         msg = f"curl_cffi fetch: {final} ({detail}): {url}"
         raise FetchError(msg, **diag) from last.transport_error
     msg = f"curl_cffi fetch failed after {policy.max_attempts} attempts ({detail}): {url}"
-    if last.retry_status in _FINGERPRINT_STATUSES:
+    if last.retry_status in FINGERPRINT_STATUSES:
         raise FingerprintBlock(msg, **diag) from last.transport_error
     raise FetchError(msg, **diag) from last.transport_error
 
@@ -211,7 +210,7 @@ def _settle(
     status = int(http_resp.status_code)
     if not 200 <= status < 300:
         chunks = end_at_decode_error(chunks, _is_decode_error)  # #417
-    if should_retry(status, policy) or status in _FINGERPRINT_STATUSES:
+    if should_retry(status, policy) or status in FINGERPRINT_STATUSES:
         retry_after = parse_retry_after(http_resp.headers.get("retry-after"))
         resp_headers, body_excerpt = bounded_diagnostics(
             dict(http_resp.headers), read_excerpt(chunks)
@@ -221,7 +220,10 @@ def _settle(
     raise_for_terminal_status(status, url)
     if not is_success_status(status):
         raise unsuccessful_status_error(status, url, dict(http_resp.headers), read_excerpt(chunks))
-    user_agent = _header_value(headers, "user-agent")
+    # Only a caller-supplied override resolves here: curl_cffi's ``impersonate=`` profile adds
+    # its own User-Agent inside libcurl-impersonate, never reflected back into Python
+    # (see #198 / USING.md for the documented limitation).
+    user_agent = header_value(headers, "user-agent")
     if stream_to is not None:
         return _settle_streamed(http_resp, method, url, user_agent, chunks, stream_to)
     resp = _to_response(http_resp, url, user_agent, read_capped(chunks, max_bytes, url))
@@ -376,23 +378,6 @@ def _verify_connected_to_pin(http_resp: Any, pinned_ip: str, url: str) -> None:
             f"SSRF guard: curl connected to {reported!r} but {pinned_ip!r} was pinned "
             f"for {url!r} — refusing the response"
         )
-
-
-def _header_value(headers: Mapping[str, str] | None, name: str) -> str | None:
-    """Case-insensitive lookup over the headers *we* sent.
-
-    curl_cffi's ``impersonate=`` profile injects its own browser-matching User-Agent
-    natively (inside libcurl-impersonate) when the caller doesn't supply one — that value
-    is never reflected back into Python, so this only ever resolves a caller-supplied
-    override (see #198 / USING.md for the documented limitation).
-    """
-    if headers is None:
-        return None
-    lname = name.lower()
-    for k, v in headers.items():
-        if k.lower() == lname:
-            return v
-    return None
 
 
 def _to_response(

@@ -9,7 +9,8 @@ class Throttle:
     Thread-safe and per-process: share ONE instance across callers (e.g. a bulk
     worker pool) so requests to the same host are spaced by at least
     ``min_interval`` seconds, while different hosts never block each other.
-    ``min_interval <= 0`` disables spacing (a no-op).
+    ``min_interval == 0`` disables spacing (a no-op); a negative value raises
+    ``ValueError``.
     """
 
     def __init__(self, min_interval: float) -> None:

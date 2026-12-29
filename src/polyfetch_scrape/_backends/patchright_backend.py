@@ -18,8 +18,10 @@ from patchright.sync_api import TimeoutError as PwTimeoutError
 from patchright.sync_api import sync_playwright
 
 from polyfetch_scrape._backends import (
+    FINGERPRINT_STATUSES,
     FingerprintBlock,
     bounded_diagnostics,
+    header_value,
     is_success_status,
     is_suspected_soft_block,
     permanent_redirect_target,
@@ -39,8 +41,6 @@ from polyfetch_scrape.render_options import (
 )
 from polyfetch_scrape.response import Response
 from polyfetch_scrape.retry import RetryPolicy, next_delay, parse_retry_after, should_retry
-
-_FINGERPRINT_STATUSES: frozenset[int] = frozenset({403})
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,7 +112,7 @@ def attempt(
         f"status={last.block_status}" if last.block_status is not None else f"error={last.error!r}"
     )
     msg = f"patchright fetch failed after {policy.max_attempts} attempts ({detail}): {url}"
-    if last.block_status in _FINGERPRINT_STATUSES:
+    if last.block_status in FINGERPRINT_STATUSES:
         raise FingerprintBlock(msg, **diag) from last.error
     # A phrase-matched crash (browser usually still alive), OR the last attempt found the
     # browser itself disconnected (TargetClosedError and friends, #183 review) -- either way
@@ -649,17 +649,6 @@ def _merge_extra_headers(
     return merged
 
 
-def _header_value(headers: Mapping[str, str] | None, name: str) -> str | None:
-    """Case-insensitive lookup — ``headers`` may preserve the caller's own key casing."""
-    if headers is None:
-        return None
-    lname = name.lower()
-    for k, v in headers.items():
-        if k.lower() == lname:
-            return v
-    return None
-
-
 def _attempt_once(
     browser: Any,
     url: str,
@@ -684,7 +673,7 @@ def _attempt_once(
     # otherwise the context's own user_agent (explicit --user-agent or a device preset) is
     # the cheap, already-known value — reading navigator.userAgent back would need a JS
     # round-trip for no gain. Neither set → the browser's own default; not surfaced (#198).
-    request_user_agent = _header_value(headers, "user-agent") or cast(
+    request_user_agent = header_value(headers, "user-agent") or cast(
         "str | None", context_kwargs.get("user_agent")
     )
     try:
@@ -746,7 +735,7 @@ def _run_page(
             return _Attempt(None, None, FetchError("patchright: no response object"))
 
         status = int(response.status)
-        if should_retry(status, policy) or status in _FINGERPRINT_STATUSES:
+        if should_retry(status, policy) or status in FINGERPRINT_STATUSES:
             headers_map = {str(k).lower(): str(v) for k, v in dict(response.all_headers()).items()}
             # The response exists; let the document parse, then page.content() reads the
             # challenge/error page for the diagnostics.
