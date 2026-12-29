@@ -64,7 +64,8 @@ class RenderOptions:
       waits/capture — drive the page, then settle, then capture.
     - ``screenshots``: ``Screenshot(name, target)`` captures taken after the waits →
       ``Response.screenshots`` (``dict[name, PNG bytes]``); complements the single ``screenshot``.
-    - ``capture_console``: collect console + uncaught-JS errors onto ``Response.console_errors``.
+    - ``capture_console``: collect console errors onto ``Response.console_errors``; under
+      Patchright only browser-generated ones arrive (see USING → DevTools capture).
     - ``capture_network_failures``: collect failed requests + HTTP ``>= 400`` responses onto
       ``Response.network_failures``. Both off by default (zero overhead unless asked).
     - ``device``: either a Patchright device preset **name** (e.g. ``"iPhone 13"``) or a full
