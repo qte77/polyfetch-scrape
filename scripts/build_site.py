@@ -83,7 +83,7 @@ def render_markdown(text: str, token: str) -> str:
             "User-Agent": "build-site",
         },
     )
-    with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - fixed https URL
+    with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310  # nosec B310 - fixed https URL
         return response.read().decode("utf-8")
 
 
