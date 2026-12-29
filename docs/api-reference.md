@@ -91,7 +91,7 @@ CLI: `polyfetch fetch <url> --output FILE` saves like `stream_to=` (exit `1` and
 ## Throttle (optional per-host rate limit)
 
 ```python
-Throttle(min_interval: float)   # seconds between same-host requests; <= 0 disables (no-op)
+Throttle(min_interval: float)   # seconds between same-host requests; 0 disables (no-op), negative raises ValueError
 throttle.acquire(url)           # thread-safe; blocks to enforce this host's next slot
 ```
 
@@ -378,6 +378,10 @@ RetryPolicy(
     backoff_factor=2.0,
     retry_on_status=frozenset({429, 500, 502, 503, 504}),
 )
+
+should_retry(status: int, policy: RetryPolicy) -> bool
+# True when status is in policy.retry_on_status. The default set has no 403: the
+# backends check it separately, as the status that escalates to the next tier.
 ```
 
 ## Exceptions

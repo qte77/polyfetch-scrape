@@ -16,7 +16,7 @@
 
 **Goals**:
 
-- Drop-in fallback when `httpx` receives 403/429 or TLS error
+- Drop-in fallback when `httpx` receives 403 or a TLS error (429 is retried, not escalated)
 - Browser TLS profile selection (chrome, firefox)
 - Unified response type shared with 0.1.0 client
 
