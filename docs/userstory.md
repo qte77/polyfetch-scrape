@@ -38,7 +38,8 @@ Covered by: `Response.permanent_redirect_to` on 301/308 (#31), also emitted as `
 Covered by: the patchright tier + `RenderOptions(wait_until="networkidle", wait_for_function=...,
 screenshot=...)` → `Response.screenshot` (#67, #68), plus opt-in
 `RenderOptions(capture_console=True, capture_network_failures=True)` → `Response.console_errors` /
-`Response.network_failures` to assert the page hydrated without console/network errors (#118). For a
+`Response.network_failures` to assert the page hydrated without failed requests or browser-reported console errors
+(#118); page-script errors are not captured, so check the DOM for app errors. For a
 genuine **interactive** flow (act → assert → act — click, fill a composer, submit, re-assert), use
 `render_session(url)` for a managed multi-step `Page` instead of a single `fetch()` (#117). To match how
 the target site actually appears to a real visitor — a mobile device, a given locale, a specific

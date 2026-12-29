@@ -1,6 +1,6 @@
 # polyfetch-scrape
 
-> HTTP scraping toolkit: one typed `fetch()` over a reactive httpx → curl_cffi → Patchright fallback chain — TLS/JA3 impersonation, JS rendering, interactive browser sessions with DevTools capture (console, network, HAR, screenshots, video), structured-source discovery, and a typed error taxonomy behind a single `Response`.
+> HTTP scraping toolkit: one typed `fetch()` over a reactive httpx → curl_cffi → Patchright fallback chain — TLS/JA3 impersonation, JS rendering, interactive browser sessions with DevTools capture (network, browser console errors, HAR, screenshots, video), structured-source discovery, and a typed error taxonomy behind a single `Response`.
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-0.19.0-informational)](CHANGELOG.md)
@@ -39,7 +39,7 @@ print(r.status, r.backend)  # e.g. 200 httpx — which tier answers depends on t
 - **One call, typed result.** `fetch(url)` returns a typed `Response` whichever backend succeeded — no per-site tool picking.
 - **Reactive three-tier fallback.** `httpx` → `curl_cffi` (Chrome TLS/JA3 impersonation) → Patchright (headless Chromium), escalating only on a real block; pin or bound it with `tier` / `min_tier` / `max_tier`.
 - **Typed error taxonomy.** Terminal statuses (`401/404/407/410/451`) raise typed exceptions; `429` and `500/502/503/504` retry, honouring `Retry-After`.
-- **Browser tier with DevTools capture.** Waits, screenshots, scripted actions, device/locale/colour-scheme emulation, video and HAR recording, headed launch, and console/network/JS-error capture — opt-in on `fetch`, always on in the interactive `render_session` — plus a `read_only` guard for surveying an untrusted page without submitting or navigating away, an opt-in `block_internal` guard that aborts browser requests to internal addresses, and a `fingerprint_report()` diagnostic.
+- **Browser tier with DevTools capture.** Waits, screenshots, scripted actions, device/locale/colour-scheme emulation, video and HAR recording, headed launch, and capture of network failures and browser-generated console errors (not page-script `console.*` or uncaught page errors) — opt-in on `fetch`, always on in the interactive `render_session` — plus a `read_only` guard for surveying an untrusted page without submitting or navigating away, an opt-in `block_internal` guard that aborts browser requests to internal addresses, and a `fingerprint_report()` diagnostic.
 - **Requests and politeness.** Conditional GET (`etag`/`last_modified`), `json`/`content` request bodies, a per-host `Throttle`, an opt-in robots.txt check, and opt-in SSRF-safe connect pinning (`pinned_ip`/`pinned_host`, httpx/curl_cffi tiers).
 - **Structured-first discovery.** `discover(url)` reports sitemaps, RSS/Atom/iCal feeds, `llms.txt` and JSON-LD `@type`s, and `fetch --json --jsonld` adds a page's parsed JSON-LD blocks, so consumers parse structured data instead of HTML.
 - **Optional web search.** `search(query)` / `polyfetch search` returns titles, URLs and snippets through [`ddgs`](https://github.com/deedy5/ddgs) (the `[search]` extra); you decide what to fetch ([USING](USING.md#search-then-fetch)).
@@ -92,7 +92,7 @@ Every command and flag (request bodies, device emulation, video/HAR, `--headed`,
 | Tier | Backend | When it engages |
 |---|---|---|
 | 1 | `httpx` | every request first |
-| 2 | `curl_cffi` (chrome impersonation) | tier 1 returns 403 or hits a TLS handshake error (a rejected certificate, or a server that doesn't speak TLS, ends the chain) |
+| 2 | `curl_cffi` (chrome impersonation) | tier 1 returns 403 or a soft block, or hits a TLS handshake error (a rejected certificate, or a server that doesn't speak TLS, ends the chain) |
 | 3 | Patchright (headless Chromium) | tier 2 also blocked |
 
 `Response.backend` says which tier answered. `make demo_tiers` shows what each tier uniquely provides; details in [architecture](docs/architecture.md#data-flow).
