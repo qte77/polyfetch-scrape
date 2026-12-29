@@ -64,7 +64,8 @@ class RenderOptions:
       waits/capture — drive the page, then settle, then capture.
     - ``screenshots``: ``Screenshot(name, target)`` captures taken after the waits →
       ``Response.screenshots`` (``dict[name, PNG bytes]``); complements the single ``screenshot``.
-    - ``capture_console``: collect console + uncaught-JS errors onto ``Response.console_errors``.
+    - ``capture_console``: collect console errors onto ``Response.console_errors``; under
+      Patchright only browser-generated ones arrive (see USING → DevTools capture).
     - ``capture_network_failures``: collect failed requests + HTTP ``>= 400`` responses onto
       ``Response.network_failures``. Both off by default (zero overhead unless asked).
     - ``device``: either a Patchright device preset **name** (e.g. ``"iPhone 13"``) or a full
@@ -131,10 +132,10 @@ class RenderOptions:
       (CDP reuses one requestId across the whole chain) — each finished hop gets a
       ``redirected_to`` naming the next hop's URL; a request still open when the context
       closes gets ``error: "unfinished at close"`` instead of staying silently unresolved.
-      Uses a *separate* CDP session sending only ``Network.enable`` — never
-      ``Runtime.enable``/``Console.enable``/``Page.enable``, the two leaks Patchright's own
-      stealth model specifically patches (its README's "Patches" section); **guarded by a unit
-      test pinning the exact ``cdp.send`` calls** — a real-browser check additionally confirms
+      Uses a *separate* CDP session sending only ``Network.enable`` — never ``Page.enable``,
+      nor ``Runtime.enable``/``Console.enable``, the two leaks Patchright's own stealth model
+      specifically patches (its README's "Patches" section); **guarded by a unit test pinning
+      the exact ``cdp.send`` calls** — a real-browser check additionally confirms
       ``navigator.webdriver``/``window.chrome`` are unaffected by turning this on (a narrower
       sanity check of those two signals specifically, not a general detectability guarantee),
       and that this coexists with HAR recording, ``page.route``, and

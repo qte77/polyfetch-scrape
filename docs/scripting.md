@@ -11,19 +11,23 @@ snippet below uses only the public `RenderSession` surface: `click` / `click_tex
 
 ## DevTools capture
 
-Wire any `page.on(...)` listener to react to DevTools events as the page runs — the
-same signals the Chrome DevTools console/network panels show:
+Wire `page.on(...)` listeners to react to DevTools events as the page runs. On the
+patchright tier the network events work as usual, but Patchright disables the Console API
+and avoids `Runtime.enable`, so page-script `console.*` calls and, very likely, uncaught
+page-script exceptions are not delivered. Only browser-generated console messages (e.g. a
+CORS failure) arrive; see
+[USING → DevTools capture](../USING.md#devtools-capture-console-network-js-errors) for
+the evidence and a DOM-attribute alternative.
 
 ```python
 from polyfetch_scrape import render_session
 
 with render_session(url) as s:
-    s.page.on("console", lambda m: print(m.type, m.text))  # console.log/warn/error
-    s.page.on("pageerror", lambda e: print("uncaught JS:", e))  # uncaught JS exceptions
+    s.page.on("console", lambda m: print(m.type, m.text))  # browser-generated only
     s.page.on("requestfailed", lambda r: print(r.url, r.failure))  # failed network requests
     s.click_text("Load more")
 
-    print(s.console_errors)  # always-on: console + uncaught-JS errors, whole session
+    print(s.console_errors)  # always-on: browser-generated errors only, whole session
     print(s.network_failures)  # always-on: failed / >=400 requests, whole session
 ```
 
@@ -158,10 +162,10 @@ summarize_har(s.har_path)
 so this works on a HAR from any tool. `stdlib json` only — no new dependency.
 
 > **Security:** a HAR records every request/response header, including `Cookie` and
-> `Authorization`. It's safe while polyfetch has no authenticated-session support, but once one
-> lands (#200/#178) a HAR taken during a logged-in session **will** contain live credentials.
-> Never commit or share a HAR file uninspected — treat it like a secret. `record_har_content`
-> defaults to `"omit"` (no response bodies); headers are not redacted.
+> `Authorization`, so a HAR taken during a logged-in session (`storage_state`, `cookies`, a
+> `takeover` profile or a login in the script) contains live credentials. Never commit or
+> share a HAR file uninspected — treat it like a secret. `record_har_content` defaults to
+> `"omit"` (no response bodies); headers are not redacted.
 
 ## Performance trace recipe
 

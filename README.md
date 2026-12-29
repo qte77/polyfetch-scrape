@@ -97,7 +97,7 @@ Every command and flag (request bodies, device emulation, video/HAR, `--headed`,
 
 ### Public API
 
-`fetch`, `render_session`, `RenderOptions`, `RenderAction`, `Screenshot`, `Response`, `RetryPolicy`, `Throttle` and the `FetchError` hierarchy, plus `utils.discovery.discover` and `utils.robots.is_allowed` (imported by module path) — full signatures in the [API reference](docs/api-reference.md). `_backends/` is private; `contrib/` extras (e.g. `easter_hunt`) are unsupported and never imported by core.
+`fetch`, `render_session`, `RenderOptions`, `RenderAction`, `Screenshot`, `Response`, `RetryPolicy`, `should_retry`, `Throttle` and the `FetchError` hierarchy, plus `utils.discovery.discover` and `utils.robots.is_allowed` (imported by module path) — full signatures in the [API reference](docs/api-reference.md). `_backends/` is private; `contrib/` extras (e.g. `easter_hunt`) are unsupported and never imported by core.
 
 ### Development
 
