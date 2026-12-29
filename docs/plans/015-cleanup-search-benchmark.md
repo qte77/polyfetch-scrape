@@ -60,8 +60,8 @@ re-explore.
 |---|---|---|---|---|
 | C1 | L1 | Docs corrections (8 items, [map](#c1-docs-corrections--l1-branch-docsstale-corrections)) | agent | PR merged; every listed line matches the code |
 | C2 | L2 | Delete the random-UA pool and `examples/render_screenshot.py`; `make render` calls the CLI | agent | PR merged; `make render URL=https://example.com` writes a PNG |
-| C3 | L3 | Dedupe `_header_value`, `_FINGERPRINT_STATUSES`, `Browser`, `_origin`, `_safe_shot` | agent | PR merged; no test changed except imports |
-| P1 | L3 | Does the `type` action ignore the caller's timeout (`press_sequentially`)? | agent | Issue + RED test opened, or a note here that it can't be reproduced |
+| ~~C3~~ [x] #499 | L3 | ~~Dedupe `_header_value`, `_FINGERPRINT_STATUSES`, `Browser`, `_origin`, `_safe_shot`~~ | agent | PR merged; no test changed except imports |
+| ~~P1~~ [x] #499 | L3 | ~~Does the `type` action ignore the caller's timeout (`press_sequentially`)?~~ Reproduced: #498 (strict xfail test) | agent | Issue + RED test opened, or a note here that it can't be reproduced |
 | C4 | L4 | One `no_sleep` fixture replaces 7 copies | agent | PR merged; test count unchanged |
 | S | L5 | `search()` + `polyfetch search` + `make search`, ddgs as `[search]` extra | agent | PR merged; `make search Q="python packaging"` returns ≥1 result |
 | S? | — | Should ddgs also fetch pages (as a tier)? Recommendation: no, search only | owner | Owner answers; until then S stays search only |

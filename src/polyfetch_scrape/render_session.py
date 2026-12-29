@@ -354,7 +354,7 @@ class RenderSession:
 
     def _safe_shot(self, name: str) -> None:
         with contextlib.suppress(Exception):
-            self.screenshots[name] = capture_screenshot(self.page, "viewport") or b""
+            self.shot(name)
 
     def _teardown(self) -> None:
         if self._context is not None:

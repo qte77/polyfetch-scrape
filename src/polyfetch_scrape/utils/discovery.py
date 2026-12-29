@@ -91,7 +91,7 @@ def discover(url: str) -> DiscoveredSources:
     ``utils/_ssrf.py``).
     """
     target = url if "://" in url else f"https://{url}"
-    origin = _origin(target)
+    origin = origin_of(target)
     seed_internal = is_seed_internal(target)
 
     sitemaps, event_sitemaps = _discover_sitemaps(origin, seed_internal)
@@ -106,7 +106,7 @@ def discover(url: str) -> DiscoveredSources:
     )
 
 
-def _origin(url: str) -> str:
+def origin_of(url: str) -> str:
     parts = urlsplit(url)
     return f"{parts.scheme}://{parts.netloc}"
 
