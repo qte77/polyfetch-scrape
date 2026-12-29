@@ -5,26 +5,11 @@
 
 ## Instant Commands
 
-**Setup:**
+Quick start; every recipe is in the [command reference](#complete-command-reference).
 
-- `make setup` — the one setup entry point: checks `uv` is present, then syncs dev deps; idempotent, no sudo, safe to re-run (the polyforge host runs it on every attach; #318)
-- `make setup_dev` — sync dev deps via `uv`
-- `make setup_browsers` — one-off; install Patchright Chromium (~300 MB; required only for the patchright tier)
-- `make doctor` — check the browser-tier Chromium is installed and install it if missing (idempotent; handy when borrowing polyfetch's venv, where the Chromium cache can get wiped). Set `PLAYWRIGHT_BROWSERS_PATH` to put the browser on a roomier volume — see [`USING.md`](USING.md)
-- `make docker_build` / `make docker_smoke` — build the container image and smoke-test it (needs Docker; CI runs it via `.github/workflows/docker.yml`)
-
-**Inner loop:**
-
+- `make setup` — sync dev deps (add `make setup_browsers` for the patchright tier)
 - `make quick_validate` — fast feedback (lint + pyright)
-- `make test` — unit tests (no network)
-- `make validate` — full pre-commit: lint + pyright + complexipy + coverage
-- `make audit` — dependency vulnerability scan (needs network; separate from `validate`)
-
-**Probing (ad-hoc URL fetches via the CLI):**
-
-- `make probe URL=https://example.com` — single URL, text output
-- `make probe URL=https://example.com JSON=1` — single URL, JSON output
-- `make probe_bulk FILE=urls.txt WORKERS=4` — bulk URLs (one per line), JSON-lines
+- `make validate` — full pre-commit pipeline
 
 **Emergency fallback** (if make recipes fail):
 
@@ -36,11 +21,11 @@
 
 | Command | Purpose | Notes |
 |---|---|---|
-| `make setup` | Check uv is present, then sync dev deps | Idempotent, non-interactive, no sudo; what the polyforge host runs on attach. Leaves out the browser (`setup_browsers`) |
+| `make setup` | Check uv is present, then sync dev deps | Idempotent, non-interactive, no sudo; safe to re-run; what the polyforge host runs on every attach (#318). Leaves out the browser (`setup_browsers`) |
 | `make setup_uv` | Bootstrap uv + sync frozen deps | Only target that uses `pip` (one-line bootstrap) |
 | `make setup_dev` | Sync dev deps via uv | |
 | `make setup_browsers` | Install Patchright Chromium | Required only for patchright tier; ~300 MB |
-| `make doctor` | Check the browser-tier Chromium is installed; install if missing | Wraps `polyfetch doctor --fix`; idempotent; for borrowed-venv consumers. On musl (Alpine) exits non-zero with the workaround instead — see [`docs/api-reference.md`](docs/api-reference.md#cli-only-commands) |
+| `make doctor` | Check the browser-tier Chromium is installed; install if missing | Wraps `polyfetch doctor --fix`; idempotent; for borrowed-venv consumers. Set `PLAYWRIGHT_BROWSERS_PATH` to put the browser on a roomier volume — see [`USING.md`](USING.md#fallback-tiers-automatic). On musl (Alpine) exits non-zero with the workaround instead — see [`docs/api-reference.md`](docs/api-reference.md#cli-only-commands) |
 | `make lint_src` | Format + lint `src/` with ruff | |
 | `make lint_tests` | Format + lint `tests/` with ruff | |
 | `make type_check` | Static type check with pyright (strict) | |

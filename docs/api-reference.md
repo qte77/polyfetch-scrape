@@ -135,10 +135,8 @@ RenderOptions(
 # patchright tier only; screenshot="viewport"|"full_page"|"<css-selector>" → Response.screenshot (PNG bytes)
 # actions=(RenderAction(...), ...) run in order BEFORE waits/capture (drive → settle → capture)
 # screenshots=(Screenshot(...), ...) → Response.screenshots (dict[name, PNG bytes]); after waits
-# capture_console → Response.console_errors — browser-generated messages only (e.g. a CORS
-#     failure); page-script console.* calls and, very likely, page-script uncaught exceptions
-#     are NOT captured (patchright disables the Console API and avoids Runtime.enable — see
-#     USING.md § DevTools capture caveat for the verified source and a DOM-attribute alternative)
+# capture_console → Response.console_errors — browser-generated console errors only
+#     (see USING.md § DevTools capture)
 # capture_network_failures → Response.network_failures (failed requests + HTTP >= 400)
 # --- emulation + video: set at browser new_context() time (both the fetch tier and
 #     render_session apply these the same way) ---
@@ -248,7 +246,8 @@ RenderOptions(
 #     the proxy via --force-webrtc-ip-handling-policy=disable_non_proxied_udp (#443). A proxy
 #     flag or that WebRTC flag in browser_args raises ValueError, written with one leading
 #     dash or two (Chromium accepted both on one build checked, #452).
-#     Details: RenderOptions.block_internal.
+#     Workers, WebSockets and preconnects rely on Chromium's proxy docs (not tested here);
+#     WebRTC over TCP, QUIC and WebTransport are untested.
 
 RenderAction(verb, selector=None, text=None, value=None, ms=None)
 # verb: "click"(selector) | "click_text"(text) | "fill"(selector,value)
@@ -264,7 +263,7 @@ Screenshot(name, target="viewport")
 
 ## Render session (interactive, patchright tier)
 
-A managed Patchright `Page` for multi-step interactive flows (act → assert → act) — the interactive counterpart to single-shot `fetch(url, render=...)`. Chromium-only; headless by default (`headless=False` launches headed, #190); library-only (no CLI). Console + network-failure capture is always on — console capture is browser-generated only (see [USING.md § DevTools capture](../USING.md#devtools-capture-console-network-js-errors) caveat); page-script console/exception output needs a DOM-attribute + screenshot signal instead.
+A managed Patchright `Page` for multi-step interactive flows (act → assert → act) — the interactive counterpart to single-shot `fetch(url, render=...)`. Chromium-only; headless by default (`headless=False` launches headed, #190); no general CLI (`takeover` and `fetch --manual` open a session of their own). Console + network-failure capture is always on — console capture is browser-generated only (see [USING.md § DevTools capture](../USING.md#devtools-capture-network-browser-console-errors)).
 
 ```python
 with render_session(url, *, wait_until="domcontentloaded", timeout=30.0,
@@ -351,15 +350,13 @@ Response(
 #   --user-agent/--device set it. None otherwise (#198; see USING.md for the UA-substitution
 #   caveat — a 200 with a substituted UA is not proof a site is open to every client)
 # screenshots: dict[name, PNG bytes] from RenderOptions.screenshots; {} otherwise
-# console_errors: console + uncaught-JS error strings (opt-in via RenderOptions.capture_console)
+# console_errors: browser-generated console error strings (opt-in via RenderOptions.capture_console)
 # network_failures: [{url, error}] (failed request) + [{url, status}] (HTTP >= 400)
 #   opt-in via RenderOptions.capture_network_failures
 # CAVEAT: console_errors / network_failures reflect only THIS process's network — a failure a
 #   real user hits (CORS / extension / proxy) can read clean here; force a known failure to trust it
-# CAVEAT (patchright tier): console_errors is browser-generated only — page-script console.*
-#   calls and, very likely, page-script uncaught exceptions are not captured (patchright disables
-#   the Console API and avoids Runtime.enable). See USING.md § DevTools capture for the verified
-#   source and a DOM-attribute + screenshot alternative.
+# CAVEAT (patchright tier): page-script console.* calls and uncaught page errors are not
+#   captured; see USING.md § DevTools capture.
 # network_log: bounded per-request list — url, method, resource_type, status, error
 #   (failure errorText, e.g. "net::ERR_CONNECTION_REFUSED"; "unfinished at close" if the
 #   context closed before a response or failure arrived), start_ms, duration_ms, an optional
@@ -393,6 +390,7 @@ FetchError  # base: retries exhausted on every tier, or a final status outside 2
 AuthRequired  # 401 / 407
 GoneError  # 404 / 410
 LegalBlock  # 451 (RFC 7725) — never escalated to the fingerprint tiers
+BrowserCrashed  # patchright tier only, not a status (below)
 ```
 
 `BrowserCrashed` (patchright tier only) is different: not a status at all. A crashed render target is retried like a navigation timeout inside the existing `RetryPolicy` loop (each attempt already gets a fresh context, so this alone never relaunches the browser). A whole-browser-process death (detected via `browser.is_connected()`, since Patchright doesn't always name it "crashed" — e.g. `TargetClosedError`) is retried the same way but DOES relaunch the browser before the next attempt; a relaunch failure itself raises `BrowserCrashed`, chained. Only once every attempt ends one of these two ways does `fetch()` raise `BrowserCrashed` instead of the raw Patchright error (#183). The retry covers relaunches only: the browser's first launch, before any attempt, is outside it, so a failure there raises a plain `FetchError` at once (#312). A navigation that fails with a network error, a download or a guard block is a plain `FetchError` too; any other Patchright navigation error still escapes raw (#392; see USING.md "Errors & exit codes"). A per-attempt `context.close()` that raises on a dead connection counts as a disconnected attempt and is retried; the final `browser.close()` when `fetch()` finishes is not guarded.

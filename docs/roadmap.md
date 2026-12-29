@@ -4,6 +4,8 @@
 
 `httpx`-based HTTP client with retry logic and typed responses.
 
+**Status:** shipped.
+
 **Goals**:
 
 - Sync `httpx` client wrapper (there is no async API)
@@ -14,6 +16,8 @@
 
 `curl_cffi` TLS-fingerprint fallback for sites that block standard TLS stacks.
 
+**Status:** shipped.
+
 **Goals**:
 
 - Drop-in fallback when `httpx` receives 403 or a TLS error (429 is retried, not escalated)
@@ -23,6 +27,8 @@
 ## 0.3.0 — JS-Render Fallback
 
 Patchright (headless-browser) fallback for pages requiring JavaScript execution.
+
+**Status:** shipped.
 
 **Goals**:
 
