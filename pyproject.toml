@@ -19,6 +19,7 @@ dependencies = [
 dev = [
   "complexipy>=6.0.1",
   "pip-audit>=2.10.1",
+  "polyfetch-scrape[search]",
   "pyright>=1.1.411",
   "pytest>=9.1.1",
   "pytest-cov>=5.0",
@@ -30,6 +31,15 @@ dev = [
 
 [project.scripts]
 polyfetch = "polyfetch_scrape.cli:app"
+
+[project.optional-dependencies]
+search = [
+    "ddgs>=9.16.3",
+]
+
+# The dev group pulls this project's own [search] extra.
+[tool.uv.sources]
+polyfetch-scrape = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]
