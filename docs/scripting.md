@@ -12,12 +12,8 @@ snippet below uses only the public `RenderSession` surface: `click` / `click_tex
 ## DevTools capture
 
 Wire `page.on(...)` listeners to react to DevTools events as the page runs. On the
-patchright tier the network events work as usual, but Patchright disables the Console API
-and avoids `Runtime.enable`, so page-script `console.*` calls and, very likely, uncaught
-page-script exceptions are not delivered. Only browser-generated console messages (e.g. a
-CORS failure) arrive; see
-[USING → DevTools capture](../USING.md#devtools-capture-console-network-js-errors) for
-the evidence and a DOM-attribute alternative.
+patchright tier the network events work as usual, but only browser-generated console messages
+arrive; see [USING → DevTools capture](../USING.md#devtools-capture-network-browser-console-errors).
 
 ```python
 from polyfetch_scrape import render_session
@@ -175,7 +171,7 @@ paint markers (`firstPaint`, `firstContentfulPaint`, `largestContentfulPaint::Ca
 `LayoutShift`). This is a **recipe, not an engine feature** (AHA/#230): it's a low-level,
 browser-wide capability, not a per-request concern, so it stays a snippet here rather than
 a `capture_performance` option. Core Web Vitals scoring/pass-fail stays a consumer concern
-(the estate `perf-cwv-pass` skill), per [`docs/architecture.md`](architecture.md).
+(for example a separate performance pass), per [`docs/architecture.md`](architecture.md).
 
 Trace the **initial page load** before `render_session()` navigates, so start tracing
 first and drive the navigation yourself with raw Patchright — this is the pattern

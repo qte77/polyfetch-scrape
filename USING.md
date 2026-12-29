@@ -25,20 +25,15 @@ uv run --project <polyfetch> polyfetch fetch <url> --json
 
 Beyond the CLI, polyfetch is a **substrate you script against**: `render_session(url)` hands you the live, instrumented stealth-Patchright `Page` as `.page`, with the **full Chromium DevTools / [CDP](docs/glossary.md#cdp) surface** — for flows the CLI doesn't cover.
 
-`render_session(url, *, wait_until=..., timeout=30.0, device=None, viewport=None, color_scheme=None, user_agent=None, locale=None, record_video_dir=None, record_video_size=None, record_har_path=None, record_har_mode="minimal", record_har_content="omit", headless=True, storage_state=None, cookies=(), extra_http_headers=None, capture_network=False, read_only=False, block_internal=False, user_data_dir=None) -> RenderSession` — `viewport`/`record_video_size` are plain `(width, height)` pixel tuples, **not** a `RenderOptions`/dict. `record_har_path` records a [HAR](docs/glossary.md#har) 1.2 file of every request — **contains every request/response header, including cookies**; see the security note below. `headless=False` launches Chromium [headed](docs/glossary.md#headless-and-headed) instead (clears some anti-bot challenges a headless launch never does, #190) — on a display-less host run it under `xvfb-run -a` to stay unattended. `xvfb-run` merges the command's stderr into its stdout, so an error would end up inside a `--show-body > FILE` redirect; use `--output FILE` (with `--json` for a parseable result) instead, which writes only the page and no file on failure (#313). `storage_state`/`cookies` resume an authenticated session from the first navigation; `RenderSession.save_storage_state(path)` captures one (creates parent dirs) — see the authenticated-sessions recipe in [`docs/scripting.md`](docs/scripting.md). `extra_http_headers` sends headers (e.g. a bearer token) with every request on the context; it merges with `fetch(headers=...)` on the one-shot [tier](docs/glossary.md#tier) rather than one replacing the other. `capture_network` records a bounded per-request log (incl. nested SSE message frames, one entry per redirect hop) onto `s.network_log` / `Response.network_log`, capped at 1000 entries and 1000 SSE messages per session (`network_log_truncated` flips once either cap is hit); via a separate CDP session sending only `Network.enable` — guarded by a unit test pinning the exact `cdp.send` calls — and separately confirmed, via a real browser, not to affect `navigator.webdriver`/`window.chrome`. `read_only=True` surveys an untrusted page without changing anything: it aborts non-GET requests and top-level navigation off the start page (recipe and gaps in [`docs/scripting.md`](docs/scripting.md)). `block_internal=True` aborts every http(s) request to an internal address (loopback, link-local, metadata IPs, private ranges) and fails closed on an unresolvable host (#240 b); it leaves rebinding, redirect hops after the first URL (a public host answering 30x to an internal address gets past), WebSocket/WebRTC, shared workers and some driver-continued requests open (see the [SSRF](docs/glossary.md#ssrf) note below), and your own `s.page.route` handler must call `fallback()`, not `continue_()`, or it skips both guards. Full signature + semantics: [`docs/api-reference.md` § Render session](docs/api-reference.md#render-session-interactive-patchright-tier).
+`render_session(url, *, wait_until=..., timeout=30.0, device=None, viewport=None, color_scheme=None, user_agent=None, locale=None, record_video_dir=None, record_video_size=None, record_har_path=None, record_har_mode="minimal", record_har_content="omit", headless=True, storage_state=None, cookies=(), extra_http_headers=None, capture_network=False, read_only=False, block_internal=False, user_data_dir=None) -> RenderSession` — `viewport`/`record_video_size` are plain `(width, height)` pixel tuples, **not** a `RenderOptions`/dict. `record_har_path` records a [HAR](docs/glossary.md#har) 1.2 file of every request — **contains every request/response header, including cookies**; see the security note below. `headless=False` launches Chromium [headed](docs/glossary.md#headless-and-headed) instead (clears some anti-bot challenges a headless launch never does, #190) — on a display-less host run it under `xvfb-run -a` to stay unattended. `xvfb-run` merges the command's stderr into its stdout, so an error would end up inside a `--show-body > FILE` redirect; use `--output FILE` (with `--json` for a parseable result) instead, which writes only the page and no file on failure (#313). `storage_state`/`cookies` resume an authenticated session from the first navigation; `RenderSession.save_storage_state(path)` captures one (creates parent dirs) — see the authenticated-sessions recipe in [`docs/scripting.md`](docs/scripting.md). `extra_http_headers` sends headers (e.g. a bearer token) with every request on the context; it merges with `fetch(headers=...)` on the one-shot [tier](docs/glossary.md#tier) rather than one replacing the other. `capture_network` records a bounded per-request log (incl. nested SSE message frames, one entry per redirect hop) onto `s.network_log` / `Response.network_log`, capped at 1000 entries and 1000 SSE messages per session (`network_log_truncated` flips once either cap is hit); via a separate CDP session sending only `Network.enable` — guarded by a unit test pinning the exact `cdp.send` calls — and separately confirmed, via a real browser, not to affect `navigator.webdriver`/`window.chrome`. `read_only=True` surveys an untrusted page without changing anything: it aborts non-GET requests and top-level navigation off the start page (recipe and gaps in [`docs/scripting.md`](docs/scripting.md)). `block_internal=True` keeps the page off internal addresses (loopback, link-local, metadata IPs, private ranges) through a local pinning proxy plus a route guard, failing closed on an unresolvable host; DNS rebinding and redirect hops are covered, and [`docs/api-reference.md`](docs/api-reference.md#render-controls-patchright-tier) lists what is untested. Your own `s.page.route` handler should call `fallback()`, not `continue_()`, which skips the `read_only` guard and `block_internal`'s early route guard (the pinning proxy still applies). Full signature + semantics: [`docs/api-reference.md` § Render session](docs/api-reference.md#render-session-interactive-patchright-tier).
 
-### DevTools capture (console, network, JS errors)
+### DevTools capture (network, browser console errors)
 
-Attach any `page.on(...)` listener and react to the browser's DevTools events as the page runs — the same signals you'd read in the Chrome DevTools console/network panels:
+Attach any `page.on(...)` listener and react to the browser's DevTools events as the page runs, such as network requests and browser-generated console messages:
 
 ```python
 with render_session(url) as s:
-    s.page.on(
-        "console", lambda m: print(m.type, m.text)
-    )  # browser-generated only — see caveat below
-    s.page.on(
-        "pageerror", lambda e: print("uncaught JS:", e)
-    )  # browser-generated only — see caveat below
+    s.page.on("console", lambda m: print(m.type, m.text))  # browser-generated only, see below
     s.page.on("requestfailed", lambda r: print(r.url, r.failure))  # failed network requests
     s.click_text("Load more")  # …then drive the page
 ```
@@ -67,21 +62,12 @@ entry for the exact fields, caps, and stealth-safety notes.
 > `isolated_context=False` (see [scripting → What NOT to do](docs/scripting.md#what-not-to-do)).
 > Use **screenshots as ground truth** for "did it render" and `page.on(...)` for "did it load".
 >
-> **Caveat:** on the patchright tier, `console_errors` / `page.on("console")` / `page.on("pageerror")`
-> only see **browser-generated** messages (e.g. a CORS failure), never page-script output. Verified
-> against the installed `patchright` package's own README (`patchright-*.dist-info/METADATA`, §
-> Patches): it states it "patches [the `Console.enable` leak] by disabling the Console API all
-> together. This means, console functionality will not work in Patchright" — so page `console.*`
-> calls never reach `page.on("console")`. Page-script uncaught exceptions are very likely lost the
-> same way — Patchright's README calls avoiding `Runtime.enable` (by running page JS in isolated
-> `ExecutionContexts`) "the biggest Patch Patchright uses", and CDP needs `Runtime.enable` to emit
-> `Runtime.exceptionThrown`. The README doesn't say so explicitly, so treat this half as an
-> **inference**: a four-page repro (sync throw, module throw, unhandled promise rejection, bare
-> `console.error()`) fired none of them through `console_errors` or `pageerror`, while a real
-> CORS failure on the same page did. Treat `console_errors` / `pageerror` as a network/browser
-> signal, not a page-script one — set a DOM attribute from your own script and read it structurally
-> instead (pairs with the isolated-world `evaluate` caveat above; see AGENT_LEARNINGS.md), then
-> confirm visually with a screenshot.
+> **Caveat:** on the patchright tier, `console_errors` and `page.on("console")` only get
+> **browser-generated** messages (a failed resource load, a CORS failure). Page-script `console.*`
+> calls, uncaught page errors and unhandled rejections are **not** captured, so `page.on("pageerror")`
+> reports nothing for them either (checked 2026-12-29 with Patchright 1.64.4, headless). Patchright's
+> README says it disables the Console API and avoids `Runtime.enable`. To see a page-script error,
+> set a DOM attribute from your own script and read it structurally, then confirm with a screenshot.
 
 ### Other `.page` recipes
 
@@ -201,7 +187,7 @@ The idea of a search step came from [Horizon](https://github.com/Thysrael/Horizo
 
 > **UA substitution — a `200` is not proof a site is open to every client.** The httpx tier
 > defaults to a real desktop-browser [`User-Agent`](docs/glossary.md#user-agent) from `utils/http_ua.STABLE_USER_AGENT`
-> (rotated quarterly; see that module's docstring) instead of httpx's own `python-httpx/…`
+> (a fixed desktop-Chrome string, updated by hand) instead of httpx's own `python-httpx/…`
 > string — a deliberate anti-fingerprint choice (#198). That means `fetch(url)` with no
 > explicit UA answers "is this reachable **pretending to be Chrome**", not "is this reachable
 > at all": a site that 403s a bare `curl`/`python-urllib` request can still return `200` here,
@@ -234,7 +220,7 @@ The idea of a search step came from [Horizon](https://github.com/Thysrael/Horizo
 - Without `--json`, `fetch` prints `<ErrorType>: <message>` to **stderr**.
 - `archive_error` (fetch `--archive-fallback --json` only) = why the archive fallback failed too (no capture, lookup or read failed); `error_type` and `status` stay the tiers' error. Without `--json`, a second stderr line `archive fallback: <message>`. Exit `1`. A URL the fallback refuses (see "When nothing works"), or the flag with a non-`GET` method or a request body, is a usage error (exit `2`) before anything is fetched.
 - Terminal statuses — no retry, no escalation. Exception names (all subclass `FetchError`): `AuthRequired` (401/407), `GoneError` (404/410), `LegalBlock` (451).
-- **Only a 2xx/3xx final status is a success.** Any other status that isn't retried (`429` and `500`/`502`/`503`/`504` under the default retry policy) or escalated (`403`) — e.g. `400`, `405`, or a non-standard code like LinkedIn's `999` login wall — raises a plain `FetchError` on the first attempt, with `status` and the bounded `headers` / `body_excerpt` diagnostics, instead of returning the page served in place of the content ([#254](https://github.com/qte77/polyfetch-scrape/issues/254)).
+- **Only a 2xx/3xx final status is a success.** Any other status that isn't retried (`429` and `500`/`502`/`503`/`504` under the default retry policy) or escalated (`403`) — e.g. `400`, `405`, or a non-standard code such as `999` — raises a plain `FetchError` on the first attempt, with `status` and the bounded `headers` / `body_excerpt` diagnostics, instead of returning the page served in place of the content ([#254](https://github.com/qte77/polyfetch-scrape/issues/254)).
 - **A rejected server certificate (self-signed, expired, wrong host) is a plain `FetchError` on every tier, at the first attempt**: no retry and no escalation, because a retry gets the same verdict on the server's certificate ([#393](https://github.com/qte77/polyfetch-scrape/issues/393), [#398](https://github.com/qte77/polyfetch-scrape/issues/398)). The message says `server certificate verification failed` on httpx and curl_cffi, and `certificate was rejected` on patchright.
 - **An `https://` URL whose server doesn't answer with TLS is a plain `FetchError` at the first attempt on httpx and curl_cffi** (`the server did not answer with TLS`), with no escalation ([#399](https://github.com/qte77/polyfetch-scrape/issues/399)). The handshake reads a non-TLS reply (`WRONG_VERSION_NUMBER`), usually plain HTTP on that port or a cleartext proxy; try `http://`. A captive portal or other middlebox that answers in plain HTTP looks the same, and the next tier would get the same answer. A pinned patchright tier reports it as `net::ERR_SSL_PROTOCOL_ERROR`, which stays retried because Chromium uses that code for other TLS failures too.
 - **A 2xx body that doesn't decode as its `Content-Encoding` header says (e.g. `gzip` on data that isn't gzip) is a plain `FetchError` at the first attempt on httpx and curl_cffi** (`the response body does not decode as its Content-Encoding header says`), with no escalation ([#411](https://github.com/qte77/polyfetch-scrape/issues/411)). The server sends the same bytes every time. In `bulk`, that URL gets an error line and the run goes on. On any other status the status decides, as with a body that decodes: a 403 escalates, a 503 is retried, a 404 is a `GoneError` and a 3xx is followed; the body ends where decoding failed, so `body_excerpt` (and a 3xx `Response.body`) holds only what decoded before that, often nothing ([#417](https://github.com/qte77/polyfetch-scrape/issues/417)). The patchright tier was not checked for this case.
@@ -311,7 +297,7 @@ polyfetch fetch https://example.com/page --storage-state session.json --json
 
 - **Put credentials in `POLYFETCH_PROXY`, not on the command line:** other users on the host can read a process's arguments (`ps`). Errors never repeat the proxy URL.
 - It replaces `HTTP(S)_PROXY` for that run, and `NO_PROXY` does not apply to it.
-- Only `fetch` reads `POLYFETCH_PROXY`. `bulk`, `discover` and `hunt` ignore it and go direct (their `HTTP(S)_PROXY` handling is unchanged).
+- Only `fetch` reads `POLYFETCH_PROXY`. `bulk`, `discover` and `easter-hunt scan` ignore it and go direct (their `HTTP(S)_PROXY` handling is unchanged).
 - Redirect hops are still SSRF-checked with your local DNS before they are fetched, so the names are looked up locally, not through the proxy.
 - Refused before anything is fetched: with `--archive-fallback` (exit `2`), whose archive read would go direct, around the proxy; with `--block-internal` (exit `2`), which sends the browser through its own guard proxy; and (exit `1`) with a proxy flag or `--force-webrtc-ip-handling-policy` in `--browser-arg`, or a malformed proxy URL.
 - The browser tier keeps WebRTC off UDP outside the proxy, so a page's STUN request no longer reveals your real IP (e2e-tested on one Chromium build; [#451](https://github.com/qte77/polyfetch-scrape/issues/451)). It does the same without `--proxy` when `HTTP(S)_PROXY`, `ALL_PROXY` or `SOCKS_SERVER` is set, since Chromium on Linux uses those too; `NO_PROXY` does not lift it ([#457](https://github.com/qte77/polyfetch-scrape/issues/457), details in [`docs/api-reference.md`](docs/api-reference.md#fetch)).
@@ -334,7 +320,7 @@ Date anything read from a capture to the capture's timestamp, not the fetch date
 polyfetch fetch https://r.jina.ai/<url> --tier httpx --max-attempts 1 --json
 ```
 
-On 2026-12-12 this returned a Wikipedia article as `200`, `text/plain`, about 50 KB. Traps seen the same day (point-in-time; the service's limits and behaviour change):
+On 2026-12-12 this returned an article page as `200`, `text/plain`, about 50 KB. Traps seen the same day (point-in-time; the service's limits and behaviour change):
 
 - Without a key the limit is 20 requests a minute ([Jina's rate-limit table](https://jina.ai/reader/); responses carried `x-ratelimit-limit: 20, 20;w=60`). Jina reports its own refusals as a `403` with a JSON body, so polyfetch reads them as a bot block: by default it retries on each tier, up to the browser tier, and uses up the limit. `--tier httpx --max-attempts 1` keeps it to one request per URL.
 - A `200` doesn't mean you got the page. When the origin served Jina a challenge, Jina returned it with status `200`, a short body and a line starting `Warning: This page maybe requiring CAPTCHA`. Check for that line and for the challenge's title.
@@ -410,14 +396,9 @@ Use your own account and check the vendor's terms before you rely on it. No host
   intentional and supported. Only a URL the tool *derives* from that seed (a probed
   path, a redirect target) is checked, and only when the seed itself is external — an
   internal seed means you already trust everything reachable from it. Plain `fetch()`
-  is **not** guarded at all. The one opt-in exception is the browser tier: `RenderOptions(block_internal=True)` / `render_session(..., block_internal=True)` (the `easter-hunt` contrib sets it for an external seed) keeps the browser off internal addresses through a local pinning proxy plus a route guard (#240 b, #355; WebRTC is kept off UDP outside that proxy, #443; details in `RenderOptions.block_internal`), while `easter-hunt`'s httpx/curl_cffi tiers stay unpinned. Full guard description (the allowlist classification,
-  fail-open resolver behaviour, the preventive-vs-post-hoc redirect check per tier):
-  [architecture.md](docs/architecture.md)'s `utils/_ssrf.py` row.
-
-  **Relaxed from an earlier version of this guard:** a literal internal-IP or
-  `localhost` seed used to be rejected outright; it is now always allowed (owner
-  decision, 2026-09-30) — `discover("http://localhost:8080")` and
-  `discover("http://127.0.0.1:8080")` both work.
+  is **not** guarded at all. The one opt-in exception is the browser tier's `block_internal`
+  (`RenderOptions` / `render_session`; the `easter-hunt` contrib sets it for an external seed).
+  Design and full guard description: [architecture.md](docs/architecture.md)'s `utils/_ssrf.py` row.
 
 ## Stable surface (what you may depend on)
 

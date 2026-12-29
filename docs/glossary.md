@@ -40,11 +40,11 @@ A virtual X display that draws into memory, so a headed browser can run on a mac
 
 ### CDP
 
-The Chrome DevTools Protocol: how DevTools, and automation tools such as Playwright, inspect and control Chromium. `render_session().page` gives you that surface (console, network, screenshots).
+The Chrome DevTools Protocol: how DevTools, and automation tools such as Playwright, inspect and control Chromium. `render_session().page` gives you the network and screenshot parts of that surface; for console messages see [DevTools capture](../USING.md#devtools-capture-network-browser-console-errors).
 
 ### Isolated world
 
-A separate JavaScript context in the same page. It shares the page's DOM but not the globals the page's own scripts define. Patchright runs `page.evaluate` in one by default; see the caveat in [DevTools capture](../USING.md#devtools-capture-console-network-js-errors).
+A separate JavaScript context in the same page. It shares the page's DOM but not the globals the page's own scripts define. Patchright runs `page.evaluate` in one by default; see the caveat in [DevTools capture](../USING.md#devtools-capture-network-browser-console-errors).
 
 ### HAR
 
@@ -66,7 +66,7 @@ A page a site shows instead of the content while it decides whether the client i
 
 ### Soft block
 
-A refusal dressed as a success: a `GET` that answers `2xx` (not `204`) with an HTML or missing `Content-Type` and either an empty body or a small (at most 32 KiB) challenge page, instead of a `403`. A challenge page is recognised by structure (a known response header, element id, meta-refresh query key or form action), never by words in the text. polyfetch treats it like a `403` and moves to the next [tier](#tier). See [Errors & exit codes](../USING.md#errors--exit-codes).
+A refusal dressed as a success: a `2xx` answer that is empty or a challenge page instead of the content, which polyfetch treats like a `403`. Exact conditions: [Errors & exit codes](../USING.md#errors--exit-codes).
 
 ### Egress IP
 
