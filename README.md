@@ -42,6 +42,7 @@ print(r.status, r.backend)  # e.g. 200 httpx — which tier answers depends on t
 - **Browser tier with DevTools capture.** Waits, screenshots, scripted actions, device/locale/colour-scheme emulation, video and HAR recording, headed launch, and console/network/JS-error capture — opt-in on `fetch`, always on in the interactive `render_session` — plus a `read_only` guard for surveying an untrusted page without submitting or navigating away, an opt-in `block_internal` guard that aborts browser requests to internal addresses, and a `fingerprint_report()` diagnostic.
 - **Requests and politeness.** Conditional GET (`etag`/`last_modified`), `json`/`content` request bodies, a per-host `Throttle`, an opt-in robots.txt check, and opt-in SSRF-safe connect pinning (`pinned_ip`/`pinned_host`, httpx/curl_cffi tiers).
 - **Structured-first discovery.** `discover(url)` reports sitemaps, RSS/Atom/iCal feeds, `llms.txt` and JSON-LD `@type`s, and `fetch --json --jsonld` adds a page's parsed JSON-LD blocks, so consumers parse structured data instead of HTML.
+- **Optional web search.** `search(query)` / `polyfetch search` returns titles, URLs and snippets through [`ddgs`](https://github.com/deedy5/ddgs) (the `[search]` extra); you decide what to fetch ([USING](USING.md#search-then-fetch)).
 - **Opt-in archive fallback.** `fetch --archive-fallback` reads the newest existing Wayback Machine capture of a public page when every tier fails; it sends the URL to the Internet Archive, so it refuses query strings, sessions and internal hosts.
 - **Library, CLI, or env-borrow** from another repo or agent ([`USING.md`](USING.md)).
 
@@ -79,6 +80,7 @@ polyfetch fetch https://quotes.toscrape.com/js/ --tier patchright --screenshot v
 polyfetch fetch https://example.com --max-tier curl_cffi   # cap escalation — never launch a browser
 polyfetch bulk urls.txt --workers 4 --delay 0.5            # ≥0.5 s between same-host requests
 polyfetch discover https://example.com --json              # sitemaps / feeds / llms.txt / JSON-LD
+polyfetch search "python packaging" --json                 # needs the [search] extra
 polyfetch doctor --fix                                     # verify (and install) the browser-tier Chromium
 polyfetch takeover URL --save-state session.json           # a person passes a bot check headed; reuse via --storage-state
 ```
@@ -97,7 +99,7 @@ Every command and flag (request bodies, device emulation, video/HAR, `--headed`,
 
 ### Public API
 
-`fetch`, `render_session`, `RenderOptions`, `RenderAction`, `Screenshot`, `Response`, `RetryPolicy`, `should_retry`, `Throttle` and the `FetchError` hierarchy, plus `utils.discovery.discover` and `utils.robots.is_allowed` (imported by module path) — full signatures in the [API reference](docs/api-reference.md). `_backends/` is private; `contrib/` extras (e.g. `easter_hunt`) are unsupported and never imported by core.
+`fetch`, `render_session`, `search`, `SearchResult`, `RenderOptions`, `RenderAction`, `Screenshot`, `Response`, `RetryPolicy`, `should_retry`, `Throttle` and the `FetchError` hierarchy, plus `utils.discovery.discover` and `utils.robots.is_allowed` (imported by module path) — full signatures in the [API reference](docs/api-reference.md). `_backends/` is private; `contrib/` extras (e.g. `easter_hunt`) are unsupported and never imported by core.
 
 ### Development
 
