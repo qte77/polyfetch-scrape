@@ -25,9 +25,7 @@ _IPHONE_13_DEVICE: dict[str, Any] = {
 }
 
 
-@pytest.fixture(autouse=True)
-def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("polyfetch_scrape._backends.patchright_backend.time.sleep", lambda _s: None)
+pytestmark = pytest.mark.usefixtures("no_sleep")
 
 
 _ENV_PROXY_VARS = (

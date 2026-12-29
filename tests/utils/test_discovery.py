@@ -12,9 +12,7 @@ _HTML_SHELL = b"<!doctype html><html><head></head><body>app</body></html>"
 _RESOLVER = "polyfetch_scrape.utils._ssrf._resolve"
 
 
-@pytest.fixture(autouse=True)
-def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("polyfetch_scrape._backends.httpx_backend.time.sleep", lambda _s: None)
+pytestmark = pytest.mark.usefixtures("no_sleep")
 
 
 def _resp(body: bytes | str, *, url: str = "https://ex.com/", ct: str = "text/plain") -> Response:
