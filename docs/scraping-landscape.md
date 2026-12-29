@@ -1,16 +1,17 @@
 ---
-title: Web Scraping and Data Extraction — Tool Landscape
-description: Pointer to the scraping/extraction catalog SSOT in ai-agents-research; retains only polyfetch-scrape's own fallback-chain probe findings
+description: polyfetch-scrape's own dated fallback-chain probe findings, benchmark runs and Camoufox licence review; the tool catalog lives in ai-agents-research
 created: 2026-04-23
-updated: 2026-11-12
-urls_validated: 2026-07-06
+updated: 2026-12-29
+urls_validated: 2026-12-29
 ---
+
+# Scraping landscape: polyfetch-scrape probe findings
 
 The scraping / crawling / extraction **tool catalog** (HTTP clients, browser automation, frameworks, AI scrapers, search APIs, managed platforms, document extraction, anti-bot bypass, decision flowchart) is maintained as a single source of truth in `ai-agents-research`:
 
 → **[Web Scraping & Data Extraction — Tool Landscape (SSOT)](https://github.com/qte77/ai-agents-research/blob/main/docs/non-cc/infrastructure/web-scraping-extraction-landscape.md)** — catalog moved here 2026-06-16 ([ai-agents-research#248](https://github.com/qte77/ai-agents-research/pull/248)); relocated under `infrastructure/` 2026-09-25 ([ai-agents-research#495](https://github.com/qte77/ai-agents-research/pull/495)).
 
-This repo retains only its own implementation-specific probe data below.
+This repo retains only its own implementation-specific probe data below. Target sites are described by class, not named. Every result is point-in-time: re-run before relying on it.
 
 ## Status-code taxonomy
 
@@ -31,53 +32,57 @@ How `fetch()` maps HTTP status codes to behaviour and exception types (RFC 9110 
 
 ## Empirical findings — polyfetch-scrape probes (2026-04)
 
-Probed in-tree while building the 0.2.0 / 0.3.0 fallback chain. Results are point-in-time and decay — re-run before relying on them.
+Probed in-tree while building the fallback chain. Results are point-in-time and decay — re-run before relying on them.
 
-| Target | plain `httpx` | `curl_cffi` `impersonate="chrome"` | Patchright `chromium.launch(headless=True)` |
-|---|---|---|---|
-| `httpbin.org/get` | 200 | n/a | n/a |
-| `arxiv.org/abs/...` | 200 | n/a | n/a |
-| `nowsecure.nl/` | **200** (was 403 in 2026-04; re-probed 2026-07-16) | **200** | 200 |
-| `tls.peet.ws/api/all` | **200** (was TLS verify error in 2026-04; re-probed 2026-07-16) | 200 | n/a |
-| `g2.com/` | 403 | 403 | **403** |
+**Re-probe (2026-12-29),** one `make probe URL=... JSON=1` per target: the default chain httpx → curl_cffi → Patchright, which moves up a tier only when the one below is blocked (`403` or an empty `2xx`). A final `403` from Patchright therefore means all three tiers were blocked; the per-tier statuses below it are not recorded.
 
-The `nowsecure.nl/` and `tls.peet.ws/api/all` httpx-tier results above decayed between the 2026-04 probe and a 2026-07-16 re-probe (both now `200` where they weren't) — a concrete instance of this table's own "results decay — re-run before relying" caveat.
+| Target class | Default chain result | Probed |
+|---|---|---|
+| Public HTTP echo service | `200` from httpx | 2026-12-29 |
+| Preprint archive, abstract page | `200` from httpx | 2026-12-29 |
+| Bot-detection demo page | `522`, raised as an error (answering tier not recorded) | 2026-12-29 |
+| TLS-fingerprint echo service | `200` from httpx | 2026-12-29 |
+| Software-review site behind a bot manager | `403`, all three tiers blocked | 2026-12-29 |
+| Laboratory-equipment vendor's site | `403`, all three tiers blocked | 2026-12-29 |
+| Large social network, public profile page, logged out | `403`, all three tiers blocked | 2026-12-29 |
+| Same network's oEmbed endpoint, profile URL | `200` from httpx (438 bytes) | 2026-12-29 |
 
-**Session re-probe — User-Agent string vs. client fingerprint (2026-07-06):** issue [#36](https://github.com/qte77/polyfetch-scrape/issues/36) proposed a six-site "default-UA vs. browser-UA" table from an earlier agent session. On re-probe, five of those targets (`thingiverse.com`, `web.archive.org`, `ifactory3d.com`, `biqu.equipment`, `creality3dofficial.com`) now return `200` to **every** client tested — including a bare `curl` with its default UA — so they no longer illustrate a bot-block and are dropped. Only `www.hamiltoncompany.com` still discriminates, and it does so on more than the UA string:
+**Earlier per-tier results.** A default-chain probe cannot force a tier, so these cells were not re-checked since the dates shown.
 
-| Client requesting `www.hamiltoncompany.com` | Status |
-|---|---|
-| `curl` (default `curl/*` UA) | 403 |
-| `curl` + Firefox UA + browser `Accept` + Google `Referer` (issue #36 recipe) | 403 |
-| polyfetch `httpx` tier (browser UA + `Accept`/`Accept-Language`, OpenSSL TLS) | **200** |
-| polyfetch `curl_cffi` tier (`impersonate="chrome"` — browser UA + Chrome TLS/JA3) | **200** |
+| Target class | plain `httpx` | `curl_cffi` `impersonate="chrome"` | Patchright `chromium.launch(headless=True)` | Probed (not re-checked since) |
+|---|---|---|---|---|
+| Bot-detection demo page | `200` (`403` in 2026-04) | `200` | `200` | httpx and curl_cffi 2026-07-16; Patchright 2026-04 |
+| TLS-fingerprint echo service | `200` (TLS verify error in 2026-04) | `200` | n/a | 2026-07-16 |
+| Software-review site behind a bot manager | `403` | `403` | `403` | 2026-04 |
+
+**User-Agent string vs. client fingerprint (probed 2026-07-06, [#36](https://github.com/qte77/polyfetch-scrape/issues/36)).** The issue proposed a six-site "default-UA vs. browser-UA" table from an earlier agent session. On re-probe, five of the six no longer blocked any client tested, including a bare `curl` with its default UA. The sixth, the laboratory-equipment vendor's site, still told clients apart, and on more than the UA string. By 2026-12-29 it refused all three polyfetch tiers (table above), so the two `200` rows below no longer hold. The `curl` rows were not re-checked.
+
+| Client requesting the vendor's site | Status | Probed |
+|---|---|---|
+| `curl` (default `curl/*` UA) | `403` | 2026-07-06, not re-checked since |
+| `curl` + Firefox UA + browser `Accept` + search-engine `Referer` | `403` | 2026-07-06, not re-checked since |
+| polyfetch `httpx` tier (browser UA + `Accept`/`Accept-Language`, OpenSSL TLS) | `200` | 2026-07-06; blocked on 2026-12-29 |
+| polyfetch `curl_cffi` tier (`impersonate="chrome"`: browser UA + Chrome TLS/JA3) | `200` | 2026-07-06; blocked on 2026-12-29 |
 
 > Point-in-time observations. Anti-bot rules and site policies change; re-run before relying on these results. This table is descriptive, not prescriptive — see [RFC 9110 §15.5.4](https://datatracker.ietf.org/doc/html/rfc9110#section-15.5.4) for the formal semantics of 403.
 
-**Session re-probe — X / x.com (2026-09-30):** a logged-out login wall that no tier gets past. One attempt per tier via `polyfetch fetch <url> --tier <tier> --max-attempts 1 --json`:
+One of the two refused `curl` requests carried a *browser* User-Agent, so on 2026-07-06 the block did not key on the UA string alone. The discriminating factor was the broader client profile (header set and/or TLS/HTTP-2 signature); the exact factor was not isolated.
 
-| Request | httpx | curl_cffi | Patchright |
-|---|---|---|---|
-| `x.com/XDevelopers` (public profile page) | 403 | 403 | 403 |
-| `publish.x.com/oembed?url=https://x.com/XDevelopers` (oEmbed, profile URL) | 200 (438-byte JSON) | n/a | n/a |
+**Login wall on a large social network (2026-09-30, profile rows re-probed 2026-12-29).** A logged-out profile page is refused on every tier, while the network's oEmbed endpoint answers for a profile URL. For a single *post* URL, another session reported on 2026-09-30, and it has not been re-checked since: the default chain returned `200` with a **0-byte body** (reported as success; the empty-2xx gap this exposed is now closed, see the status-code taxonomy table above and [#237](https://github.com/qte77/polyfetch-scrape/issues/237)), the Patchright tier raised a `403` after 3 attempts, and oEmbed for that post returned `402 Payment Required`. Treat post-level oEmbed as paid until re-probed.
 
-Reported by another session the same day and **not re-probed here** (no post URL at hand): for a single *post* URL, the default chain returned `200` with a **0-byte body** (reported as success; the empty-2xx gap this exposed is now closed — see the status-code taxonomy table above and [#237](https://github.com/qte77/polyfetch-scrape/issues/237)), the Patchright tier raised a 403 after 3 attempts, and oEmbed for that post returned **402 Payment Required**. Treat post-level oEmbed as paid until re-probed.
+Takeaway: this is an authentication wall plus datacenter/automation blocking, not a fingerprint problem that a stronger tier fixes. polyfetch has no login-wall workaround. The sanctioned automated route is the network's paid API.
 
-Takeaway: this is an authentication wall plus datacenter/automation blocking, not a fingerprint problem that a stronger tier fixes. polyfetch deliberately does not work around it (see README "What it does not do"). The sanctioned automated route is X's paid API.
+**Session probe — Wayback Machine (2026-12-09, not re-checked since; [#329](https://github.com/qte77/polyfetch-scrape/issues/329)):** reading an archived capture by hand hit three traps (an undated snapshot URL answers `302`; the availability API's `closest` capture was not the newest that day; a dated snapshot URL serves the viewer page, the `id_` form the original bytes). They are listed in [USING.md](../USING.md) "When nothing works", and `fetch --archive-fallback` ([#332](https://github.com/qte77/polyfetch-scrape/issues/332)) is built around them. The archives' APIs, rate limits and site-owner opt-outs are catalogued in the SSOT above, section "Web archives as a fallback source".
 
-Both 403 rows carry a *browser* User-Agent, so the block does not key on the UA string alone: a hand-rolled `curl` is refused while polyfetch's browser-shaped `httpx` and `curl_cffi` clients pass the same URL. The discriminating factor is the broader client profile (header set and/or TLS/HTTP-2 signature); the exact factor was not isolated here.
+**Session probe — a challenge depends on who asks (2026-12-12, not re-checked since).** A business-data site behind Cloudflare answered a bare `curl` from our dev container with `HTTP/2 200`, `server: cloudflare` and no `cf-mitigated` header, which Cloudflare sets on every one of its Challenge Pages ([Cloudflare docs](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/detect-response/)). The same day, a hosted reader service ([#366](https://github.com/qte77/polyfetch-scrape/issues/366)) got a page titled "Just a moment...", Cloudflare's challenge title, for the same site. Same site and day, different client and egress IP, opposite outcome. So a challenge result describes the client and its IP at that moment, not the site alone; it is why the weekly CI probe keeps its challenge targets as expected failures (xfail) rather than pass/fail checks, and why [USING.md](../USING.md) "Bot checks and challenges" says to test from the host that will run the job. In the same reader run, a real-estate listing site and a government legislation site also showed "Just a moment..." and another business-data site showed "Access to this page has been denied". A bare `curl` from our dev container the same day got:
 
-**Session probe — Wayback Machine (2026-12-09, [#329](https://github.com/qte77/polyfetch-scrape/issues/329)):** reading an archived capture by hand hit three traps (an undated snapshot URL answers `302`; the availability API's `closest` capture was not the newest that day; a dated snapshot URL serves the viewer page, the `id_` form the original bytes). They are listed in [USING.md](../USING.md) "When nothing works", and `fetch --archive-fallback` ([#332](https://github.com/qte77/polyfetch-scrape/issues/332)) is built around them. The archives' APIs, rate limits and site-owner opt-outs are catalogued in the SSOT above, section "Web archives as a fallback source".
+| Site class | Status | Headers | Reading | Probed |
+|---|---|---|---|---|
+| Government legislation site | `403` | `server: cloudflare`, `cf-mitigated: challenge` | flagged as a Cloudflare Challenge Page by `cf-mitigated: challenge` (body not checked) | 2026-12-12, not re-checked since |
+| Real-estate listing site | `403` | `server: cloudflare`, no `cf-mitigated` | a `403` without the challenge header; the headers don't show whether Cloudflare or the site issued it. The reader's page was titled "Just a moment...", so the two clients likely met different responses | 2026-12-12, not re-checked since |
+| Business-data site (the second) | `200` | `server: cloudflare` | `curl` got a `200` (body not checked); the vendor behind the reader's denial page was not identified | 2026-12-12, not re-checked since |
 
-**Session probe — a challenge depends on who asks (2026-12-12):** `www.crunchbase.com` answered a bare `curl` from our dev container with `HTTP/2 200`, `server: cloudflare` and no `cf-mitigated` header, which Cloudflare sets on every one of its Challenge Pages ([Cloudflare docs](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/detect-response/)). The same day, a hosted reader service (r.jina.ai, [#366](https://github.com/qte77/polyfetch-scrape/issues/366)) got a page titled "Just a moment...", Cloudflare's challenge title, for the same site. Same site and day, different client and egress IP, opposite outcome. So a challenge result describes the client and its IP at that moment, not the site alone; it is why the weekly CI probe keeps its challenge targets (g2.com, two scrapingcourse.com pages) as expected failures (xfail) rather than pass/fail checks, and why [USING.md](../USING.md) "Bot checks and challenges" says to test from the host that will run the job. In the same reader run, `idealista.com` and `congress.gov` also showed "Just a moment..." and `zoominfo.com` showed "Access to this page has been denied". A bare `curl` from our dev container the same day got:
-
-| Site | Status | Headers | Reading |
-|---|---|---|---|
-| `www.congress.gov` | `403` | `server: cloudflare`, `cf-mitigated: challenge` | flagged as a Cloudflare Challenge Page by `cf-mitigated: challenge` (body not checked) |
-| `www.idealista.com` | `403` | `server: cloudflare`, no `cf-mitigated` | a `403` without the challenge header; the headers don't show whether Cloudflare or the site issued it. The reader's page was titled "Just a moment...", so the two clients likely met different responses |
-| `www.zoominfo.com` | `200` | `server: cloudflare` | `curl` got a `200` (body not checked); the vendor behind the reader's denial page was not identified |
-
-**Session probe: small 2xx challenge pages (2026-12-13, [#354](https://github.com/qte77/polyfetch-scrape/issues/354)):** eleven small `2xx` pages from the #368 run were fetched again, one GET each. All reproduced their earlier status and size. The structural markers polyfetch now matches (see [USING.md](../USING.md#errors--exit-codes)), by vendor, with how each was established:
+**Session probe: small 2xx challenge pages (2026-12-13, not re-checked since; [#354](https://github.com/qte77/polyfetch-scrape/issues/354)):** eleven small `2xx` pages from the #368 run were fetched again, one GET each. All reproduced their earlier status and size. The structural markers polyfetch now matches (see [USING.md](../USING.md#errors--exit-codes)), by vendor, with how each was established:
 
 | Vendor | Marker | Basis |
 |---|---|---|
@@ -92,18 +97,18 @@ Three of the eleven carry no stable marker (two block pages served as `200` with
 
 **Takeaways (with first-party citations):**
 
-- **A User-Agent swap alone is not enough when a site fingerprints the client independently of the UA.** `www.hamiltoncompany.com` (above) `403`s a hand-rolled `curl` that already carries a *browser* UA + browser `Accept`/`Referer`, yet returns `200` to polyfetch's `curl_cffi` tier — same UA class, different TLS/client profile. This is the concrete rationale for the TLS-impersonation tier over header-spoofing alone: `curl_cffi` replays a real browser's TLS/JA3 handshake, which header edits cannot ([curl_cffi README](https://github.com/lexiforest/curl_cffi#requests-like)). Answers [#39](https://github.com/qte77/polyfetch-scrape/issues/39).
-- **Tier-1 (`httpx`) already clears some targets that refuse a raw client, and escalation is reactive — never pre-emptive.** `www.hamiltoncompany.com` returns `200` to the `httpx` tier (browser UA + `Accept` over OpenSSL) though a bare `curl` gets `403`; the orchestrator only escalates to `curl_cffi`/Patchright when a tier raises the internal `FingerprintBlock` on an actual `403`, so the cheap tier is always tried first and the expensive browser tier stays a last resort.
+- **A User-Agent swap alone is not enough when a site fingerprints the client independently of the UA.** On 2026-07-06 the laboratory-equipment vendor's site (above) answered `403` to a hand-rolled `curl` that already carried a *browser* UA + browser `Accept`/`Referer`, yet `200` to polyfetch's `curl_cffi` tier: same UA class, different TLS/client profile (no longer true on 2026-12-29). This is the concrete rationale for the TLS-impersonation tier over header-spoofing alone: `curl_cffi` replays a real browser's TLS/JA3 handshake, which header edits cannot ([curl_cffi README](https://github.com/lexiforest/curl_cffi#requests-like)). Answers [#39](https://github.com/qte77/polyfetch-scrape/issues/39).
+- **Tier-1 (`httpx`) can clear targets that refuse a raw client, and escalation is reactive — never pre-emptive.** On 2026-07-06 the same site returned `200` to the `httpx` tier (browser UA + `Accept` over OpenSSL) though a bare `curl` got `403`. The orchestrator only escalates to `curl_cffi`/Patchright when a tier raises the internal `FingerprintBlock` (a `403` or an empty `2xx`), so the cheap tier is always tried first and the expensive browser tier stays a last resort.
 - `curl_cffi` `impersonate="chrome"` (no version suffix) is the documented forward-compatible alias — README: *"To keep using the latest browser version as `curl_cffi` updates, simply set `impersonate=\"chrome\"` without specifying a version"* ([curl_cffi README](https://github.com/lexiforest/curl_cffi#requests-like)). Per-version aliases (`chrome131`, `chrome142`, ...) pin a specific TLS/JA3 fingerprint and may be *easier* to fingerprint as bot traffic on targets that track unusual version distributions.
 - Patchright's main detection patches are **CDP-layer**: `Runtime.enable` leak (the biggest), `Console.enable` leak, and command-flag leaks like `--enable-automation` and the `navigator.webdriver` flag ([Patchright README → Patches](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python#patches)). Chromium-only by design ([README](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python#usage)).
-- **Caveat on the g2.com result**: my probe used the default `chromium.launch(headless=True)` config. Patchright's README claims it passes Cloudflare ✅ ([README → Stealth](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python#stealth)) **but only with the recommended setup**: `launch_persistent_context(channel="chrome", headless=False, no_viewport=True)` and real Chrome rather than Chromium ([README → Best Practice](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python#best-practice---use-chrome-without-fingerprint-injection)). Headless + Chromium leaves residual fingerprints (window dimensions, GPU strings, headless-shell binary) that Cloudflare Enterprise can still read. So the g2.com failure is **a config-tier limitation, not a Patchright capability ceiling** — but the recommended config (headed, real Chrome) is incompatible with most CI/server environments, which is the actually-load-bearing constraint.
+- **Caveat on the software-review site result**: the 2026-04 probe used the default `chromium.launch(headless=True)` config. Patchright's README claims it passes Cloudflare ([README → Stealth](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python#stealth)) **but only with the recommended setup**: `launch_persistent_context(channel="chrome", headless=False, no_viewport=True)` and real Chrome rather than Chromium ([README → Best Practice](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python#best-practice---use-chrome-without-fingerprint-injection)). Headless + Chromium leaves residual fingerprints (window dimensions, GPU strings, headless-shell binary) that Cloudflare Enterprise can still read. So that failure may be **a configuration limit rather than a Patchright capability ceiling** (not tested here), but the recommended config (headed, real Chrome) needs a display and a Chrome install, which CI and server environments often lack.
 - To see which of those residual signals your own session shows, call `RenderSession.fingerprint_report()` ([#179](https://github.com/qte77/polyfetch-scrape/issues/179); diagnostic only, no spoofing; see [`api-reference.md`](api-reference.md)).
-- Patchright tracks upstream Playwright closely: at probe time, upstream Playwright is `v1.59.1` ([microsoft/playwright releases](https://github.com/microsoft/playwright/releases)) and Patchright is `v1.58.2` ([Patchright PyPI](https://pypi.org/project/patchright/)) — typically <1 minor version of lag. Patchright README notes: *"bugs due to Playwright codebase changes may occur. Fixes for these bugs might take a few days to be released"* ([README → Development](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python#development)).
-- "Stars aren't a quality signal" applies here — Patchright's star count, a small fraction of Playwright's, reflects niche audience, not maturity. Better signals: upstream-tracking releases, listed in active anti-detect comparisons (this doc), and the explicit list of bot-detection products it claims to pass ([README → Stealth](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python#stealth): Brotector, Cloudflare, Kasada, Akamai, Shape/F5, Datadome, Fingerprint.com, CreepJS, Sannysoft, Incolumitas, IPHey, Browserscan, Pixelscan).
+- Patchright follows upstream Playwright releases ([microsoft/playwright releases](https://github.com/microsoft/playwright/releases), [Patchright PyPI](https://pypi.org/project/patchright/)); the version in use here is the one locked in `uv.lock`. Patchright README notes: *"bugs due to Playwright codebase changes may occur. Fixes for these bugs might take a few days to be released"* ([README → Development](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python#development)).
+- "Stars aren't a quality signal" applies here — Patchright's star count, a small fraction of Playwright's, reflects niche audience, not maturity. Better signals: upstream-tracking releases and the explicit list of bot-detection products it claims to pass ([README → Stealth](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python#stealth): Brotector, Cloudflare, Kasada, Akamai, Shape/F5, Datadome, Fingerprint.com, CreepJS, Sannysoft, Incolumitas, IPHey, Browserscan, Pixelscan).
 
 ## Benchmark: a public 100-URL list ([#368](https://github.com/qte77/polyfetch-scrape/issues/368))
 
-String's [web-data-frontier-benchmark](https://github.com/usestring/web-data-frontier-benchmark) (MIT) publishes 100 URLs, each with a text the page should contain. We ran polyfetch's default chain against that list at upstream commit `b1094d5`, using our own script and only their URL list and pass rule. The pass rule: a `2xx` status and the expected text found in the body, ignoring case.
+A third party publishes a list of 100 URLs, each with a text the page should contain. We ran polyfetch's default chain against that list, using our own script and only the URL list and pass rule. The pass rule: a `2xx` status and the expected text found in the body, ignoring case. These are records of runs made on the dates shown; they were not re-run since.
 
 **Setup, the same for every run:** dev container with one datacenter IP; `fetch(url, retry=RetryPolicy(max_attempts=1), timeout=60)`, i.e. the full chain httpx → curl_cffi → patchright; one attempt per URL; 3 workers. The browser runs headless unless the Mode column says headed. Only scores and counts are published here, no page bodies. From run 5 on, the runs use `make bench` (see [CONTRIBUTING](../CONTRIBUTING.md)), which records versions, commit, the list's checksum and the shuffle seed.
 
@@ -129,7 +134,7 @@ All counts in this section use the pass rule above (case ignored).
 - **No pass is a challenge page.** From run 4 on, each page is also checked for polyfetch's structural challenge markers (without their size cap) and for typical challenge-page titles. No pass in runs 4–5d matched. An earlier version of this section counted 14 run-3 passes as doubtful because the word `captcha` or a DataDome marker appeared somewhere in the page; those were mentions in real content, not challenge pages.
 - **Next measurement:** the same runs through one residential proxy, to tell IP reputation apart from the client fingerprint behind the `FingerprintBlock` failures. Not run yet.
 
-> Point-in-time, one datacenter IP. Site-side drift between runs was about as large as the polyfetch changes, so read the differences as indicative. Not comparable with String's own published scores, which use residential IPs, 5 attempts and vendor APIs. Re-run before relying on these numbers.
+> Point-in-time, one datacenter IP. Site-side drift between runs was about as large as the polyfetch changes, so read the differences as indicative. Not comparable with the list publisher's own scores, which use residential IPs, 5 attempts and vendor APIs. Re-run before relying on these numbers.
 
 ## Camoufox licence review (2026-12-10, [#330](https://github.com/qte77/polyfetch-scrape/issues/330) / [#331](https://github.com/qte77/polyfetch-scrape/issues/331))
 
@@ -156,5 +161,3 @@ Question: may the `camoufox` Docker target install and fetch Camoufox? Sources a
 - The font bundle is the part with no stated licence and with third-party proprietary-looking faces. That is a reason **not to publish a prebuilt camoufox image to a registry** until upstream says what the fonts are licensed under. A Dockerfile that downloads everything from upstream at build time, built for our own use and never pushed (as `docker-camoufox.yml` does), redistributes nothing.
 - Skip the `[geoip]` extra. Its database is GPL-3.0 and the image has no use for it.
 - Camoufox stays outside the package: no `src/` dependency, no tier in the auto fallback chain, and no fingerprint spoofing in polyfetch ([`docs/architecture.md`](architecture.md)).
-
-Open item for the owner: whether to ask upstream for the font licence, since that is the only unclear component.
