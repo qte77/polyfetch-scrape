@@ -54,6 +54,16 @@ def _no_real_dns(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(_GETADDRINFO, _stub_getaddrinfo)
 
 
+@pytest.fixture
+def no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Skip real retry sleeps so retry tests run fast.
+
+    Every backend does ``import time``, so this stubs ``time.sleep`` for the whole
+    process; a test that records sleeps patches over it in its own body.
+    """
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+
+
 class _LoopbackHandler(http.server.BaseHTTPRequestHandler):
     """Always answers 200 'ok-from-loopback' — enough to prove a connection actually
     reached THIS server (not a mock, not some other address)."""

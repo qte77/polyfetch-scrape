@@ -13,10 +13,7 @@ from polyfetch_scrape.utils.http_ua import STABLE_USER_AGENT
 from tests._challenge_pages import MARKERS
 from tests.conftest import REAL_GETADDRINFO
 
-
-@pytest.fixture(autouse=True)
-def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("polyfetch_scrape._backends.httpx_backend.time.sleep", lambda _s: None)
+pytestmark = pytest.mark.usefixtures("no_sleep")
 
 
 @respx.mock
