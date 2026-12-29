@@ -1,6 +1,6 @@
 .PHONY: setup setup_uv setup_dev setup_browsers doctor lint_src lint_tests type_check complexity \
         audit test test_e2e test_coverage validate ci quick_validate probe probe_bulk hunt bench bench_summary \
-        discover demo_tiers render screencast changelog_new changelog_preview changelog_release \
+        discover search demo_tiers render screencast changelog_new changelog_preview changelog_release \
         docker_build docker_smoke help
 .DEFAULT_GOAL := help
 
@@ -122,6 +122,13 @@ probe_bulk:  ## Probe URLs from FILE. Usage: make probe_bulk FILE=urls.txt [WORK
 discover:  ## Discover structured entrypoints (sitemaps/feeds/llms.txt/JSON-LD). Usage: make discover URL=https://... [JSON=1]
 	@if [ -z "$(URL)" ]; then echo "Error: URL required. Usage: make discover URL=https://example.com"; exit 1; fi
 	uv run polyfetch discover "$(URL)" \
+		$(if $(call _cli,JSON),--json)
+
+
+search:  ## Web search via ddgs. Usage: make search Q="..." [MAX=N] [JSON=1]
+	@if [ -z "$$Q" ]; then echo 'Error: Q required. Usage: make search Q="python packaging"'; exit 1; fi
+	uv run polyfetch search "$$Q" \
+		$(if $(call _cli,MAX),--max $(MAX)) \
 		$(if $(call _cli,JSON),--json)
 
 

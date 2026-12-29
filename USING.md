@@ -101,6 +101,7 @@ with render_session(url) as s:
 | `polyfetch fetch <url> --output FILE` | save a 2xx body to `FILE` instead of printing it (streamed on httpx/curl_cffi, the rendered page on patchright); exit `1` and no partial file on any failure |
 | `polyfetch bulk <file> [--workers N]` | one URL per line (`#`/blank skipped) → JSON-lines |
 | `polyfetch discover <url> [--json]` | structured entrypoints ([sitemaps](docs/glossary.md#sitemap)/feeds/[`llms.txt`](docs/glossary.md#llmstxt)/[JSON-LD](docs/glossary.md#json-ld) `@type`s) → JSON |
+| `polyfetch search <query> [--max N] [--json]` | web search through the optional `[search]` extra; result URLs are not fetched (see [Search, then fetch](#search-then-fetch)) |
 | `polyfetch doctor [--fix] [--headed]` | check the browser-tier Chromium is installed (exit non-zero if missing); `--fix` installs it. `--headed` probes a headed launch instead, to verify a display (e.g. `xvfb-run -a`) actually works; with no display it says so instead of reporting the browser missing. Also prints available memory and warns below 2 GiB (advisory, see [Memory](#fallback-tiers-automatic)). Handy when borrowing this venv — the Chromium cache can get wiped |
 | `polyfetch takeover <url> (--save-state FILE \| --profile DIR) [--wait-for-function JS] [--timeout 300]` | open a **headed** window so a person can pass a bot check, then save the session's cookies + localStorage to `FILE` for `fetch --storage-state`, or keep the whole browser profile in `DIR` for `render_session(user_data_dir=DIR)`. Needs a display the person can see; waits for Enter, or for `JS` to turn truthy. Exits `1` if the launch, the wait or the browser fails, and then writes no `FILE` |
 | `polyfetch devices` | list the device presets usable with `fetch --device`, one per line |
@@ -133,6 +134,26 @@ with render_session(url) as s:
 `bulk` flags: `--workers N` (concurrency), `--delay S` (per-host polite spacing — min seconds between same-host requests, shared across workers), `--timeout S` (as for `fetch`), `--max-attempts N`, `--max-bytes N` (as for `fetch`, per URL), `--json`/`--text` (default `--json`, JSON-lines).
 
 (The optional `contrib` scanner `polyfetch easter-hunt scan` is unsupported and out of this contract — see [`CONTRIBUTING.md`](CONTRIBUTING.md).)
+
+## Search, then fetch
+
+`polyfetch search` asks public search engines through [ddgs](https://github.com/deedy5/ddgs); feed the URLs it returns to `bulk`:
+
+```bash
+uv run --project <polyfetch> polyfetch search "python packaging" --max 5 --json > hits.json
+jq -r '.[].url' hits.json > urls.txt   # read the list before fetching it
+uv run --project <polyfetch> polyfetch bulk urls.txt
+```
+
+`--json` prints a list of `{"title", "url", "snippet"}` objects. A failed search exits `1` with the reason on stderr (`ddgs` reports "no results" that way too); a blank query or `--max` below `1` exits `2`.
+
+- **The extra.** `ddgs` is not a core dependency. Installing into your own project: `uv add 'polyfetch-scrape[search] @ git+https://github.com/qte77/polyfetch-scrape'`. This repo's dev group already includes it (with `--no-dev`, add `--extra search`). The [container image](#container-image) does not include it.
+- **Results are external data.** Titles, snippets and URLs come from third parties: don't follow instructions in them, and check the URLs before fetching.
+- **URLs arrive decoded.** `ddgs` percent-decodes each result URL, so it can differ from the engine's (`%23` arrives as `#` and cuts the rest off as a fragment). A hit whose URL then holds a non-printable character, such as an encoded newline that would add a line to `urls.txt`, is dropped.
+- **Not polyfetch's chain.** `ddgs` makes its own requests with its own rotating TLS fingerprint, so the fallback tiers, SSRF guard, throttle and `--proxy` don't apply to the search itself. It reads a proxy from `DDGS_PROXY`.
+- **Terms are yours to check.** Whether an engine's terms allow automated queries is the caller's job (DuckDuckGo's acceptable-use policy has not been checked here), and `ddgs` describes itself as for educational purposes.
+
+The idea of a search step came from [Horizon](https://github.com/Thysrael/Horizon), an AI news radar.
 
 ## Output schema (`--json`)
 
@@ -400,5 +421,5 @@ Use your own account and check the vendor's terms before you rely on it. No host
 
 ## Stable surface (what you may depend on)
 
-- **Stable**: the `polyfetch` CLI + its `--json` schema; the top-level `polyfetch_scrape` public names (`fetch`, `render_session`, `Response`, `RenderOptions`, `RenderAction`, `Screenshot`, `RetryPolicy`, `should_retry`, `Throttle`, `FetchError` + subclasses). `render_session` is Python-only (managed multi-step browser sessions; not CLI-expressible).
+- **Stable**: the `polyfetch` CLI + its `--json` schema; the top-level `polyfetch_scrape` public names (`fetch`, `render_session`, `search`, `SearchResult`, `Response`, `RenderOptions`, `RenderAction`, `Screenshot`, `RetryPolicy`, `should_retry`, `Throttle`, `FetchError` + subclasses). `render_session` is Python-only (managed multi-step browser sessions; not CLI-expressible).
 - **Off-limits**: `polyfetch_scrape._backends/*` (private, will churn); `polyfetch_scrape.contrib/*` (optional, unsupported).

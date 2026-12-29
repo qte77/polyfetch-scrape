@@ -28,6 +28,7 @@ from polyfetch_scrape.render_options import ColorScheme, RenderOptions
 from polyfetch_scrape.render_session import RenderSession, render_session
 from polyfetch_scrape.response import Response
 from polyfetch_scrape.retry import RetryPolicy
+from polyfetch_scrape.search import search
 from polyfetch_scrape.throttle import Throttle
 from polyfetch_scrape.utils.archive import archive_refusal, fetch_archived
 from polyfetch_scrape.utils.discovery import DiscoveredSources, discover, json_ld_blocks
@@ -1055,6 +1056,27 @@ def discover_cmd(
 
 # Bind 'discover' as the command name (function name kept distinct from the import)
 app.registered_commands[-1].name = "discover"
+
+
+@app.command(name="search")
+def search_cmd(
+    query: str,
+    max_results: Annotated[int, typer.Option("--max", help="Most results to return")] = 10,
+    json_output: Annotated[bool, typer.Option("--json", help="Emit JSON instead of text")] = False,
+) -> None:
+    """Search the web (needs the optional 'search' extra); result URLs are not fetched."""
+    try:
+        results = search(query, max_results=max_results)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    except FetchError as exc:
+        typer.echo(f"{type(exc).__name__}: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    if json_output:
+        typer.echo(json.dumps([asdict(result) for result in results]))
+        return
+    for result in results:
+        typer.echo(f"{result.title}\n  {result.url}\n  {result.snippet}")
 
 
 @app.command()

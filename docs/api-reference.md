@@ -457,6 +457,22 @@ har_media_urls(har: Json) -> list[str]
 
 No CLI equivalent; the [scripting recipe](scripting.md#embedded-video-find-download-inspect) calls both.
 
+## Web search (`search`, optional `[search]` extra)
+
+```python
+search(query: str, *, max_results: int = 10) -> list[SearchResult]
+      # Asks public search engines through ddgs and returns at most max_results hits.
+      # ValueError for a blank query or max_results < 1. FetchError when the extra is not
+      # installed (the message names the install command) or ddgs fails; ddgs reports
+      # "no results" as a failure too. The ddgs exception is on __cause__. ddgs
+      # percent-decodes result URLs (%23 arrives as #); hits whose URL then holds a
+      # non-printable character are dropped.
+
+SearchResult(title: str, url: str, snippet: str)  # frozen; third-party text
+```
+
+The requests are `ddgs`'s own: the fallback chain, SSRF guard, throttle and `RetryPolicy` don't apply, and the result URLs are never fetched. CLI: `polyfetch search QUERY [--max N] [--json]`. Install, data handling and terms: [USING → Search, then fetch](../USING.md#search-then-fetch).
+
 ## Robots.txt compliance helper (`utils.robots`, opt-in)
 
 Semi-public helper (import by module path — `from polyfetch_scrape.utils.robots import is_allowed`; not re-exported from the package root). **Opt-in and dual-use** (#147): neither `fetch()` nor `discover()` calls this automatically — a caller that wants robots.txt enforcement calls it itself. No CLI equivalent.
