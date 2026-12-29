@@ -1548,6 +1548,31 @@ def test_patchright_backend_type_verb_types_character_by_character(
     page.locator.return_value.press_sequentially.assert_called_once_with("a@b.c", delay=25)
 
 
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="type verb passes no timeout= to press_sequentially, #498",
+)
+def test_patchright_backend_type_verb_passes_the_caller_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without it, typing waits Patchright's own default, not the caller's ``timeout``."""
+    page, _ = _make_pw_chain(monkeypatch)
+    locator = MagicMock(spec=pw_sync.Locator)
+    page.locator.return_value = locator
+
+    patchright_backend.attempt(
+        method="GET",
+        url="https://example.com",
+        headers=None,
+        timeout=5.0,
+        policy=RetryPolicy(max_attempts=1),
+        render=RenderOptions(actions=(RenderAction("type", selector="#email", value="a"),)),
+    )
+
+    assert locator.press_sequentially.call_args.kwargs.get("timeout") == 5000
+
+
 # --------------------------------------------------------------------------- #
 # fetch tier: context kwargs reach browser.new_context; video finalize on close
 # --------------------------------------------------------------------------- #
