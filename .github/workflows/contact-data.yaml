@@ -15,6 +15,7 @@ permissions:
 jobs:
   contact-data:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: qte77/.github/actions/contact-data@8a8697affccf50c3d336cdc85c5932c103af8ccc  # v0.1.6
         with:
