@@ -1,7 +1,7 @@
 # Scripting cookbook
 
 Worked recipes for the **scripting substrate** — the second of polyfetch's [two
-layers](../README.md#two-layers-engine--scripting-substrate). `render_session(url)`
+layers](architecture.md#two-layers-engine-and-scripts). `render_session(url)`
 owns the browser install, launch/teardown, console/network capture, and the SSRF
 guard; you own the app-specific steps once you have a live `Page` on `s.page`. Every
 snippet below uses only the public `RenderSession` surface: `click` / `click_text` /
@@ -575,7 +575,7 @@ context-time only — set once as `render_session(...)` (or `RenderOptions`) arg
 because they apply at browser `new_context()` time and can't be changed after the page
 exists. `viewport` and `color_scheme` sit on the seam: pass them once at
 `render_session(...)` time, or change them live on `.page` as above — see
-[Two layers](../README.md#two-layers-engine--scripting-substrate) for the full split.
+[Two layers](architecture.md#two-layers-engine-and-scripts) for the full split.
 
 ## What NOT to do
 
