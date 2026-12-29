@@ -13,11 +13,7 @@ from polyfetch_scrape.render_options import RenderOptions
 from polyfetch_scrape.response import Response
 from polyfetch_scrape.retry import RetryPolicy
 
-
-@pytest.fixture(autouse=True)
-def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Skip real sleeps so retry tests run fast."""
-    monkeypatch.setattr("polyfetch_scrape._backends.httpx_backend.time.sleep", lambda _s: None)
+pytestmark = pytest.mark.usefixtures("no_sleep")
 
 
 @respx.mock

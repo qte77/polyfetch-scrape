@@ -13,10 +13,7 @@ from polyfetch_scrape.errors import AuthRequired, FetchError, GoneError, LegalBl
 from polyfetch_scrape.retry import RETRY_AFTER_CAP_S, RetryPolicy
 from tests._challenge_pages import MARKERS
 
-
-@pytest.fixture(autouse=True)
-def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("polyfetch_scrape._backends.curl_backend.time.sleep", lambda _s: None)
+pytestmark = pytest.mark.usefixtures("no_sleep")
 
 
 def _fake_response(

@@ -13,10 +13,7 @@ _NS = 'xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"'
 _RESOLVER = "polyfetch_scrape.utils._ssrf._resolve"
 
 
-@pytest.fixture(autouse=True)
-def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Guard the respx integration test against any tier-escalation backoff sleeps.
-    monkeypatch.setattr("polyfetch_scrape._backends.httpx_backend.time.sleep", lambda _s: None)
+pytestmark = pytest.mark.usefixtures("no_sleep")
 
 
 def _urlset(*locs: str) -> bytes:
