@@ -50,6 +50,7 @@ Quick start; every recipe is in the [command reference](#complete-command-refere
 | `make bench_summary RUNS="dir1 dir2 dir3"` | Compare benchmark runs site by site | Prints each run's score, sites gained or lost against the first run, and how many sites passed in 0..n runs |
 | `make render URL=... [OUT=dir] [DEVICE=name] [COLOR_SCHEME=light\|dark] [VIDEO_OUT=dir]` | Render a page on the Patchright tier and save `viewport.png` to `OUT` (default `examples/screenshots/`), with optional device/color-scheme emulation and video recording | Wraps `polyfetch fetch`; needs `make setup_browsers` |
 | `make screencast [OUT=path]` | Re-record the README screencast GIF (`assets/usage.gif`) | Wraps `examples/navigate_screencast.py` with Pillow; needs network and `make setup_browsers` |
+| `make site OUT=dir` | Build the GitHub Pages site from `docs/scraping-landscape.md` into `OUT` | Wraps `scripts/build_site.py`; needs network and `GITHUB_TOKEN` or `GH_TOKEN` (GitHub's Markdown API); `.github/workflows/pages.yaml` deploys the same build |
 | `make docker_build [DOCKER_IMAGE=name:tag]` | Build the `polyfetch` container target | Needs Docker; see [`USING.md`](USING.md#container-image) |
 | `make docker_smoke` | Build, then run doctor, headed doctor under xvfb, a non-root check and one fixture fetch per tier inside the image | Needs Docker; run by `docker.yml`, which never pushes |
 | `make help` | Show all recipes | |
