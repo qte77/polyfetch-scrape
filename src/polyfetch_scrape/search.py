@@ -31,7 +31,8 @@ def search(query: str, *, max_results: int = 10) -> list[SearchResult]:
 
     Raises ``ValueError`` for a blank query or ``max_results < 1``, and ``FetchError``
     when the extra is not installed or ``ddgs`` fails (it reports "no results" as a
-    failure too).
+    failure too). Results whose URL holds a non-printable character are dropped:
+    ``ddgs`` percent-decodes URLs, so an encoded newline would arrive as a real one.
     """
     if not query.strip():
         raise ValueError("query must not be empty")
@@ -46,4 +47,15 @@ def search(query: str, *, max_results: int = 10) -> list[SearchResult]:
         rows = DDGS().text(query, max_results=max_results)
     except DDGSException as exc:
         raise FetchError(f"search failed: {exc}") from exc
-    return [SearchResult(title=row["title"], url=row["href"], snippet=row["body"]) for row in rows]
+    except Exception as exc:
+        # ddgs builds its HTTP client outside its own error handling, so a bad
+        # DDGS_PROXY or a broken dependency lands here; the message may echo proxy
+        # credentials, so only the type is shown (the original is on __cause__).
+        raise FetchError(
+            f"search failed: {type(exc).__name__} (check DDGS_PROXY and the ddgs install)"
+        ) from exc
+    return [
+        SearchResult(title=row["title"], url=row["href"], snippet=row["body"])
+        for row in rows
+        if row["href"].isprintable()
+    ]

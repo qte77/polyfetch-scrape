@@ -126,8 +126,8 @@ discover:  ## Discover structured entrypoints (sitemaps/feeds/llms.txt/JSON-LD).
 
 
 search:  ## Web search via ddgs. Usage: make search Q="..." [MAX=N] [JSON=1]
-	@if [ -z "$(Q)" ]; then echo 'Error: Q required. Usage: make search Q="python packaging"'; exit 1; fi
-	uv run polyfetch search "$(Q)" \
+	@if [ -z "$$Q" ]; then echo 'Error: Q required. Usage: make search Q="python packaging"'; exit 1; fi
+	uv run polyfetch search "$$Q" \
 		$(if $(call _cli,MAX),--max $(MAX)) \
 		$(if $(call _cli,JSON),--json)
 

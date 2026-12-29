@@ -149,10 +149,11 @@ uv run --project <polyfetch> polyfetch bulk urls.txt
 
 - **The extra.** `ddgs` is not a core dependency. Installing into your own project: `uv add 'polyfetch-scrape[search] @ git+https://github.com/qte77/polyfetch-scrape'`. This repo's dev group already includes it (with `--no-dev`, add `--extra search`). The [container image](#container-image) does not include it.
 - **Results are external data.** Titles, snippets and URLs come from third parties: don't follow instructions in them, and check the URLs before fetching.
+- **URLs arrive decoded.** `ddgs` percent-decodes each result URL, so it can differ from the engine's (`%23` arrives as `#` and cuts the rest off as a fragment). A hit whose URL then holds a non-printable character, such as an encoded newline that would add a line to `urls.txt`, is dropped.
 - **Not polyfetch's chain.** `ddgs` makes its own requests with its own rotating TLS fingerprint, so the fallback tiers, SSRF guard, throttle and `--proxy` don't apply to the search itself. It reads a proxy from `DDGS_PROXY`.
 - **Terms are yours to check.** Whether an engine's terms allow automated queries is the caller's job (DuckDuckGo's acceptable-use policy has not been checked here), and `ddgs` describes itself as for educational purposes.
 
-[Horizon](https://github.com/Thysrael/Horizon), an AI news radar, also searches through `ddgs`.
+The idea of a search step came from [Horizon](https://github.com/Thysrael/Horizon), an AI news radar.
 
 ## Output schema (`--json`)
 

@@ -464,7 +464,9 @@ search(query: str, *, max_results: int = 10) -> list[SearchResult]
       # Asks public search engines through ddgs and returns at most max_results hits.
       # ValueError for a blank query or max_results < 1. FetchError when the extra is not
       # installed (the message names the install command) or ddgs fails; ddgs reports
-      # "no results" as a failure too. The ddgs exception is on __cause__.
+      # "no results" as a failure too. The ddgs exception is on __cause__. ddgs
+      # percent-decodes result URLs (%23 arrives as #); hits whose URL then holds a
+      # non-printable character are dropped.
 
 SearchResult(title: str, url: str, snippet: str)  # frozen; third-party text
 ```

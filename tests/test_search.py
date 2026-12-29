@@ -65,6 +65,29 @@ def test_search_maps_ddgs_errors_to_fetch_error(
     assert isinstance(info.value.__cause__, error)
 
 
+def test_search_maps_other_ddgs_failures_without_echoing_them(ddgs_cls: MagicMock) -> None:
+    # e.g. a malformed DDGS_PROXY: ddgs builds its HTTP client outside its own error
+    # handling, and the message can carry the proxy credentials.
+    ddgs_cls.return_value.text.side_effect = RuntimeError("bad proxy http://user:secret@host")
+
+    with pytest.raises(FetchError, match="RuntimeError") as info:
+        search("python")
+
+    assert "secret" not in str(info.value)
+    assert isinstance(info.value.__cause__, RuntimeError)
+
+
+@pytest.mark.parametrize("href", ["https://example.com/a\nhttps://evil.test/", "https://x/\x1b[2J"])
+def test_search_drops_results_whose_url_has_control_characters(
+    ddgs_cls: MagicMock, href: str
+) -> None:
+    # ddgs percent-decodes result URLs, so %0A arrives as a real newline that would add a
+    # line to a `jq -r '.[].url' > urls.txt` list.
+    ddgs_cls.return_value.text.return_value = [{"title": "T", "href": href, "body": "b"}, _RAW[1]]
+
+    assert [r.url for r in search("python")] == ["https://example.com/b"]
+
+
 def test_search_without_the_extra_names_the_install_command(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -125,7 +148,13 @@ def test_cli_search_rejects_an_empty_query(ddgs_cls: MagicMock) -> None:
 
 @pytest.mark.e2e
 def test_search_live_query_returns_results() -> None:
-    results = search("python packaging", max_results=3)
+    try:
+        results = search("python packaging", max_results=3)
+    except FetchError as exc:
+        # Engines rate-limit shared CI runner IPs; that says nothing about polyfetch.
+        if isinstance(exc.__cause__, RatelimitException | TimeoutException):
+            pytest.skip(f"engine unavailable: {exc}")
+        raise
 
     assert results
     assert all(r.url.startswith("http") for r in results)
