@@ -31,7 +31,8 @@ class Response:
     request_user_agent: str | None = None
     # Browser-tier diagnostics — opt-in via RenderOptions.capture_*; empty on the httpx/curl tiers.
     # NOTE: reflects only THIS process's network — a failure a real user hits (CORS / extension /
-    # proxy) can read clean here. Force a known failure to trust it (AGENT_LEARNINGS #3).
+    # proxy) can read clean here. Force a known failure to trust it (AGENT_LEARNINGS.md,
+    # "Headless console/network capture only reflects the runner's own network").
     console_errors: list[str] = field(default_factory=list[str])
     network_failures: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
     # Bounded per-request log (incl. nested SSE message frames) when
