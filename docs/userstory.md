@@ -5,7 +5,7 @@ Who polyfetch-scrape serves and what they need. Expand as new consumers come onl
 Two personas run through the stories below: **engine users**, who call `fetch`/`discover` and consume
 the typed `Response` directly (most stories here), and **script authors**, who drive
 `render_session().page` for app-specific interactive flows the engine doesn't express as a knob (see
-README's [Two layers](../README.md#two-layers-engine--scripting-substrate)).
+[Two layers](architecture.md#two-layers-engine-and-scripts) in the architecture doc).
 
 ## Agent-tooling author hitting the WebFetch ceiling
 

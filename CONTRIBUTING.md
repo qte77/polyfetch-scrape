@@ -21,7 +21,7 @@ Quick start; every recipe is in the [command reference](#complete-command-refere
 
 | Command | Purpose | Notes |
 |---|---|---|
-| `make setup` | Check uv is present, then sync dev deps | Idempotent, non-interactive, no sudo; safe to re-run; what the polyforge host runs on every attach (#318). Leaves out the browser (`setup_browsers`) |
+| `make setup` | Check uv is present, then sync dev deps | Idempotent, non-interactive, no sudo; safe to re-run; what the polyforge host runs on every attach (#318). There is no devcontainer here, so a Codespace opened on this repo directly runs no setup: run it yourself. Leaves out the browser (`setup_browsers`) |
 | `make setup_uv` | Bootstrap uv + sync frozen deps | Only target that uses `pip` (one-line bootstrap) |
 | `make setup_dev` | Sync dev deps via uv | |
 | `make setup_browsers` | Install Patchright Chromium | Required only for patchright tier; ~300 MB |
