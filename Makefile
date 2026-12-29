@@ -152,10 +152,10 @@ demo_tiers:  ## Exemplify all 3 fallback tiers: httpx/curl_cffi JA3 diff + patch
 	uv run python examples/fallback_tiers_demo.py
 
 
-render:  ## Render a dynamic page + screenshot, with device/color-scheme emulation + video recording, via Patchright. Usage: make render [URL=https://...] [OUT=dir] [DEVICE=name] [COLOR_SCHEME=light|dark] [VIDEO_OUT=dir]
-	uv run python examples/render_screenshot.py \
-		$(if $(URL),"$(URL)") \
-		$(if $(call _cli,OUT),--out-dir "$(OUT)") \
+render:  ## Render a page + screenshot on the Patchright tier. Usage: make render URL=https://... [OUT=dir] [DEVICE=name] [COLOR_SCHEME=light|dark] [VIDEO_OUT=dir]
+	@if [ -z "$(URL)" ]; then echo "Error: URL required. Usage: make render URL=https://example.com"; exit 1; fi
+	uv run polyfetch fetch "$(URL)" --tier patchright --wait-until networkidle \
+		--screenshot viewport --screenshot-out "$(if $(call _cli,OUT),$(OUT),examples/screenshots)/viewport.png" \
 		$(if $(call _cli,DEVICE),--device "$(DEVICE)") \
 		$(if $(call _cli,COLOR_SCHEME),--color-scheme $(COLOR_SCHEME)) \
 		$(if $(call _cli,VIDEO_OUT),--video-out "$(VIDEO_OUT)")
