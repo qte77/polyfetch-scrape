@@ -137,3 +137,14 @@ def test_main_exits_when_the_api_fails(monkeypatch: pytest.MonkeyPatch, tmp_path
     with pytest.raises(SystemExit, match="Markdown API"):
         build_site.main(["--out", str(tmp_path / "site")])
     assert not (tmp_path / "site").exists()
+
+
+def test_main_exits_with_a_message_on_a_link_leaving_the_repository(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    reply = '<a href="../../elsewhere.md">x</a>'
+    monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen([], reply))
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    with pytest.raises(SystemExit, match=r"^error: .*outside the repository"):
+        build_site.main(["--out", str(tmp_path / "site")])
+    assert not (tmp_path / "site").exists()

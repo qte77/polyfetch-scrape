@@ -109,7 +109,10 @@ def main(argv: list[str] | None = None) -> None:
     if not rendered.strip():
         raise SystemExit("error: GitHub Markdown API returned an empty page")
 
-    content = rewrite_links(strip_id_prefix(rendered))
+    try:
+        content = rewrite_links(strip_id_prefix(rendered))
+    except ValueError as error:
+        raise SystemExit(f"error: {error}") from error
     out.mkdir(parents=True, exist_ok=True)
     (out / "index.html").write_text(template.replace(PLACEHOLDER, content), encoding="utf-8")
     shutil.copyfile(ROOT / "ui" / "style.css", out / "style.css")
