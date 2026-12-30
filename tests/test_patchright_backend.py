@@ -339,18 +339,18 @@ def test_patchright_backend_raises_terminal_status(
 
 
 def test_patchright_backend_raises_on_non_success_status(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A login wall served as LinkedIn's non-standard 999 is an error, not content (#254)."""
+    """A login wall served as a non-standard 999 is an error, not content (#254)."""
     page, _ = _make_pw_chain(
         monkeypatch,
         response_status=999,
-        page_content="<html>Join LinkedIn</html>",
-        final_url="https://www.linkedin.com/authwall",
+        page_content="<html>Sign in to continue</html>",
+        final_url="https://social.example/authwall",
     )
 
     with pytest.raises(FetchError) as info:
         patchright_backend.attempt(
             method="GET",
-            url="https://www.linkedin.com/in/someone/",
+            url="https://social.example/in/someone/",
             headers=None,
             timeout=5.0,
             policy=RetryPolicy(max_attempts=3),
@@ -358,7 +358,7 @@ def test_patchright_backend_raises_on_non_success_status(monkeypatch: pytest.Mon
 
     assert type(info.value) is FetchError
     assert info.value.status == 999
-    assert info.value.body_excerpt == "<html>Join LinkedIn</html>"
+    assert info.value.body_excerpt == "<html>Sign in to continue</html>"
     assert page.goto.call_count == 1  # terminal: not retried
 
 
@@ -459,21 +459,21 @@ def test_patchright_backend_non_success_status_reads_body_after_redirect(
 ) -> None:
     """A non-success page read mid-redirect still yields its FetchError with the settled body."""
     page, _ = _make_pw_chain(
-        monkeypatch, response_status=999, final_url="https://www.linkedin.com/authwall"
+        monkeypatch, response_status=999, final_url="https://social.example/authwall"
     )
-    page.content.side_effect = [pw_sync.Error(_NAVIGATING), "<html>Join LinkedIn</html>"]
+    page.content.side_effect = [pw_sync.Error(_NAVIGATING), "<html>Sign in to continue</html>"]
 
     with pytest.raises(FetchError) as info:
         patchright_backend.attempt(
             method="GET",
-            url="https://www.linkedin.com/in/someone/",
+            url="https://social.example/in/someone/",
             headers=None,
             timeout=5.0,
             policy=RetryPolicy(max_attempts=1),
         )
 
     assert info.value.status == 999
-    assert info.value.body_excerpt == "<html>Join LinkedIn</html>"
+    assert info.value.body_excerpt == "<html>Sign in to continue</html>"
     assert page.wait_for_load_state.call_args_list.count(_RECOVERY_WAIT) == 1
 
 
