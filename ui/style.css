@@ -1,0 +1,57 @@
+:root {
+  color-scheme: light dark;
+  --bg: #fff;
+  --fg: #1f2328;
+  --muted: #59636e;
+  --link: #0969da;
+  --line: #d1d9e0;
+  --code: #f6f8fa;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117;
+    --fg: #e6edf3;
+    --muted: #9198a1;
+    --link: #4493f8;
+    --line: #3d444d;
+    --code: #151b23;
+  }
+}
+
+body {
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 1rem;
+  background: var(--bg);
+  color: var(--fg);
+  font: 1rem/1.6 system-ui, sans-serif;
+  overflow-wrap: break-word;
+}
+
+a { color: var(--link); }
+
+header, footer { color: var(--muted); font-size: 0.875rem; }
+header { border-bottom: 1px solid var(--line); padding-bottom: 0.5rem; }
+footer { border-top: 1px solid var(--line); margin-top: 2rem; padding-top: 0.5rem; }
+
+h1, h2, h3 { line-height: 1.25; }
+h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.25rem; }
+
+/* GitHub puts an empty permalink after each heading; show it as "#". */
+.markdown-heading { position: relative; }
+.anchor { position: absolute; top: 0; right: 0; text-decoration: none; }
+.anchor::after { content: "#"; }
+.markdown-heading .heading-element { padding-right: 1.5rem; }
+
+/* Wide tables and code blocks scroll on their own, not the whole page. */
+table { display: block; overflow-x: auto; border-collapse: collapse; }
+th, td { border: 1px solid var(--line); padding: 0.4rem 0.75rem; text-align: left; vertical-align: top; }
+/* Keep columns readable on narrow screens instead of one word per line. */
+td { min-width: 8rem; overflow-wrap: normal; }
+
+code { background: var(--code); border-radius: 0.25rem; padding: 0.1em 0.3em; font-size: 0.9em; }
+pre { background: var(--code); border-radius: 0.375rem; padding: 0.75rem; overflow-x: auto; }
+pre code { padding: 0; }
+
+img { max-width: 100%; }

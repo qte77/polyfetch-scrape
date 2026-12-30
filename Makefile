@@ -1,6 +1,6 @@
 .PHONY: setup setup_uv setup_dev setup_browsers doctor lint_src lint_tests type_check complexity \
         audit test test_e2e test_coverage validate ci quick_validate probe probe_bulk hunt bench bench_summary \
-        discover search demo_tiers render screencast changelog_new changelog_preview changelog_release \
+        discover search demo_tiers render screencast site changelog_new changelog_preview changelog_release \
         docker_build docker_smoke help
 .DEFAULT_GOAL := help
 
@@ -171,6 +171,11 @@ render:  ## Render a page + screenshot on the Patchright tier. Usage: make rende
 screencast:  ## Record the README navigation screencast GIF (render_session walkthrough). Usage: make screencast [OUT=path]
 	uv run --with pillow python examples/navigate_screencast.py \
 		$(if $(call _cli,OUT),--out "$(OUT)")
+
+
+site:  ## Build the GitHub Pages site (network; needs GITHUB_TOKEN or GH_TOKEN). Usage: make site OUT=dir
+	@if [ -z "$(OUT)" ]; then echo "Error: OUT required. Usage: make site OUT=dir"; exit 1; fi
+	uv run python scripts/build_site.py --out "$(OUT)"
 
 
 # MARK: CONTAINER
