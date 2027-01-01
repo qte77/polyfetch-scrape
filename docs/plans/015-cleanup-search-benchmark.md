@@ -43,16 +43,18 @@ re-explore.
   copy nothing.
 - CodeQL rejects `"<url>" in x`; use `==`.
 
-## Status (2026-12-29)
+## Status (2027-01-01)
 
-- Main is at `2eedf1f`.
-- Release PR #493 (0.19.0 → 0.20.0) is waiting for the owner's merge.
-- A README rewrite exists on local branch `docs/readme-simplify` (`8bd740c`). It ships as its own PR
-  after #493 and is independent of this plan.
+- Plan done except row F, which moves to the next arc. Main is at `868ca4d`. v0.20.0 released
+  (#507). Docs tracker #505 closed: A #506, B #509, C #508, D #510 (Pages site, live), E #511.
 - Scope decided by the owner on 2026-12-29: "C1 docs corrections, C2 deletions, C3 src DRY, C4 tests
   DRY", then trimmed with "Lean plan + trim C3/C4"; order "First, before search"; search "A: search
   wrapper" and "Optional extra [search]"; benchmark auth "API key + --bare" and "Trim it".
-- Next: step 4 of the handoff, batch 1.
+- Benchmark decisions by the owner: "6 versions", "Replay #478 + #292", "Low-limit key + transcript
+  scan", "Re-run pilot, $5 cap", "$60 total", "Keep $60, 2 repeats" (a run that hits its cap counts
+  as a result), "Tests + blind review", "Also RunResult seed data"; follow-ups "Issues now, code
+  later".
+- Results: see [B benchmark → Results](#results-b4-2027-01-01).
 
 ## Remaining work (the only list of open work)
 
@@ -66,8 +68,12 @@ re-explore.
 | ~~S~~ [x] #503 | L5 | ~~`search()` + `polyfetch search` + `make search`, ddgs as `[search]` extra~~ | agent | PR merged; `make search Q="python packaging"` returns ≥1 result |
 | ~~S?~~ [x] owner | — | ~~Should ddgs also fetch pages (as a tier)?~~ Owner: search only | owner | Owner answers; until then S stays search only |
 | ~~B1~~ [x] | LB | ~~Benchmark milestone 1, steps 1–3 (no API spend)~~ bwrap cannot run in this container; a Landlock sandbox passed checks 2–3 instead | agent | Logs in `bench-models/m1/` |
-| B2 | LB | Milestone 1 steps 4–5 (model-ID calls, pilot) | owner | Owner has put the key in the gitignored `.env` |
-| B3 | LB | 36-run grid | owner | Owner approved the budget from the pilot; 36 `score.json` exist |
+| ~~B2~~ [x] | LB | ~~Milestone 1 steps 4–5 (model-ID calls, pilot)~~ Pilot re-run on Sonnet 5.6 with a $5 cap | owner | Owner has put the key in the gitignored `.env` |
+| ~~B3~~ [x] | LB | ~~36-run grid~~ 24 scored runs: 6 models × 2 tasks × 2 repeats under the $60 cap (T292 fable-5-1 has 1 run; T478 sonnet-5-6 has 3, with the interrupted pilot scored as left) | owner | Owner approved the budget from the pilot; every cell has a `score.json` (`bench-models/runs/`, outside the repo) |
+| ~~B4~~ [x] | LB | ~~Report: per-model hidden pass, validate, cost per passed test; blind review, then names revealed~~ [Results](#results-b4-2027-01-01) | agent + owner check | Report in scratch, summary here |
+| ~~G1~~ [x] | LB | ~~coding-harness-eval issue: model axis, grid, graders, restart-safety, seed data~~ qte77/coding-harness-eval#90 | agent | Issue opened |
+| ~~G2~~ [x] | LB | ~~ralph template issue: default model, judge calibration, "validate is not done"~~ qte77/ralph-loop-cc-tdd-wt-vibe-kanban-template#171 | agent | Issue opened |
+| F | — | Review follow-ups from B4: #513 (wait-timeout read path) and #514 (`user_data_dir` edge cases). Moves to the next arc | owner (design choices in both) | Each item shipped test-first or closed with a reason |
 
 ## Lanes and file ownership (what makes them parallel-safe)
 
@@ -275,10 +281,52 @@ Line numbers were checked on `2eedf1f` (2026-12-29). Re-grep the named symbol if
   without `.venv`.
 - Prices per MTok, input/output: Fable 5.2 $8/$40, Fable 5.1 $10/$50, Opus $4/$20, Sonnet $2/$10.
 
+#### What changed from the plan above
+
+- Sandbox: Landlock plus a clean environment (`sandbox.py`), because bwrap cannot run in this
+  container (B1).
+- Size: 3 repeats (36 runs) became 2 repeats under a $60 cap; $5 and 60 turns per run.
+- `grid.py` runs the cells one at a time, recomputes the spend from the run directories on start (a
+  Codespace idle stop killed one run mid-grid), counts a capped run as a result, books $0 for a run
+  that never started, and deletes each run's temp and venv dirs after scoring to stay inside the
+  disk budget. The disk guard in `export.sh` is 2.0 GB (owner).
+- Pilot runs are left out of the spend. The interrupted first pilot (T478 sonnet-5-6 r1, no result event) was scored as left and is among the 24; the re-run pilot counts as that cell's next repeat.
+- Run dirs were kept, not archived as `tar.zst`.
+
+#### Results (B4, 2027-01-01)
+
+24 scored runs; tracker $58.76, owner's billing console $56.80 (the console is authoritative: the
+tracker books the $5 cap for a started run with no cost line, and `total_cost_usd` is a client-side estimate).
+Leak flags: 2, both false positives on hand review, corrected below.
+
+| model | T292 hidden /13 | T478 hidden /10 | USD per passed test | capped runs | judge mean (1–5) |
+|---|---|---|---|---|---|
+| sonnet-5-5 | 12 | 8 | 0.07 | 0/4 | 3.75 |
+| sonnet-5-6 | 11.5 | 8 | 0.11 | 0/5 | 2.33 |
+| opus-5-5 | 11 | 8 | 0.19 | 0/4 | 3.75 |
+| opus-5-6 | 10 | 8 | 0.20 | 0/4 | 3.25 |
+| fable-5-1 | 11 (1 run) | 8 | 0.46 | 1/3 | 3.0 |
+| fable-5-2 | 11.5 | 8 | 0.52 | 4/4 | 3.75 |
+
+- Hidden tests barely separate the models (18–20 of 23). T478 is saturated: every run fails the
+  same assert (the shipped fix raises the timeout `from None`; the models leave it chained).
+- Cost separates them by about 7×. Both Fable versions hit the $5 cap in 5 of 7 runs.
+- All 24 runs passed `make validate` in their own tree; 2 passed every hidden test.
+- Hidden tests miss design quality: none of the 11 judged T478 patches kept the crash re-raise after a wait timeout, and no
+  hidden test covers it; sonnet-5-6 added unrequested cookie persistence in both T292 patches.
+- Blind review: a static-read judge (all 22 patches) and an owner-directed second session (3 per
+  task; ran the T478 variants' unit tests against each other, no browser tests) ranked the same T292
+  patch last of the 3 it saw (the judge put it 7 of 11) and disagreed most on one T478 patch (best of 3
+  vs 10 of 11), over whether extra robustness is scope creep.
+- Follow-ups from the review: #513, #514 (row F). Cross-repo: G1, G2.
+- Caveats: 2 tasks, 1 repo, 1 harness, n=2, no Haiku. Directional only.
+
 ## Verification
 
 - Every PR: `make validate`, markdownlint and lychee (`--offline --include-fragments`) green, the
   tier-2 review done, all checks green (CodeQL included), merged pinned to the reviewed head commit.
 - C2: `make render URL=https://example.com` writes a PNG.
 - S: `make search Q="python packaging"` returns ≥1 result live.
-- B: 36 `score.json` files exist, and their summed cost equals the `result.json` totals.
+- B: 24 `score.json` files exist (the planned 36, resized under the $60 cap), and the tracker total
+  ($58.76) is the `result.jsonl` costs ($53.76) plus the $5 cap booked for the one started run with no
+  cost line; the billing console ($56.80) is the final figure.
