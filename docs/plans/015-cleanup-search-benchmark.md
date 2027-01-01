@@ -69,7 +69,7 @@ re-explore.
 | ~~S?~~ [x] owner | — | ~~Should ddgs also fetch pages (as a tier)?~~ Owner: search only | owner | Owner answers; until then S stays search only |
 | ~~B1~~ [x] | LB | ~~Benchmark milestone 1, steps 1–3 (no API spend)~~ bwrap cannot run in this container; a Landlock sandbox passed checks 2–3 instead | agent | Logs in `bench-models/m1/` |
 | ~~B2~~ [x] | LB | ~~Milestone 1 steps 4–5 (model-ID calls, pilot)~~ Pilot re-run on Sonnet 5.6 with a $5 cap | owner | Owner has put the key in the gitignored `.env` |
-| ~~B3~~ [x] | LB | ~~36-run grid~~ 24 scored runs: 6 models × 2 tasks × 2 repeats under the $60 cap (T292 fable-5-1 has 1 run; T478 sonnet-5-6 has 3, with the pilot) | owner | Owner approved the budget from the pilot; every cell has a `score.json` |
+| ~~B3~~ [x] | LB | ~~36-run grid~~ 24 scored runs: 6 models × 2 tasks × 2 repeats under the $60 cap (T292 fable-5-1 has 1 run; T478 sonnet-5-6 has 3, with the interrupted pilot scored as left) | owner | Owner approved the budget from the pilot; every cell has a `score.json` (`bench-models/runs/`, outside the repo) |
 | ~~B4~~ [x] | LB | ~~Report: per-model hidden pass, validate, cost per passed test; blind review, then names revealed~~ [Results](#results-b4-2027-01-01) | agent + owner check | Report in scratch, summary here |
 | ~~G1~~ [x] | LB | ~~coding-harness-eval issue: model axis, grid, graders, restart-safety, seed data~~ qte77/coding-harness-eval#90 | agent | Issue opened |
 | ~~G2~~ [x] | LB | ~~ralph template issue: default model, judge calibration, "validate is not done"~~ qte77/ralph-loop-cc-tdd-wt-vibe-kanban-template#171 | agent | Issue opened |
@@ -290,7 +290,7 @@ Line numbers were checked on `2eedf1f` (2026-12-29). Re-grep the named symbol if
   Codespace idle stop killed one run mid-grid), counts a capped run as a result, books $0 for a run
   that never started, and deletes each run's temp and venv dirs after scoring to stay inside the
   disk budget. The disk guard in `export.sh` is 2.0 GB (owner).
-- Pilot runs are left out of the spend; a finished one counts as that cell's first result.
+- Pilot runs are left out of the spend. The interrupted first pilot (T478 sonnet-5-6 r1, no result event) was scored as left and is among the 24; the re-run pilot counts as that cell's next repeat.
 - Run dirs were kept, not archived as `tar.zst`.
 
 #### Results (B4, 2027-01-01)
@@ -312,11 +312,12 @@ Leak flags: 2, both false positives on hand review, corrected below.
   same assert (the shipped fix raises the timeout `from None`; the models leave it chained).
 - Cost separates them by about 7×. Both Fable versions hit the $5 cap in 5 of 7 runs.
 - All 24 runs passed `make validate` in their own tree; 2 passed every hidden test.
-- Hidden tests miss design quality: no patch kept the crash re-raise after a wait timeout, and no
+- Hidden tests miss design quality: none of the 11 judged T478 patches kept the crash re-raise after a wait timeout, and no
   hidden test covers it; sonnet-5-6 added unrequested cookie persistence in both T292 patches.
 - Blind review: a static-read judge (all 22 patches) and an owner-directed second session (3 per
-  task, ran the variants' tests against each other) agreed on the worst T292 patch and disagreed
-  most on one T478 patch (best vs 10 of 11), over whether extra robustness is scope creep.
+  task; ran the T478 variants' unit tests against each other, no browser tests) ranked the same T292
+  patch last of the 3 it saw (the judge put it 7 of 11) and disagreed most on one T478 patch (best of 3
+  vs 10 of 11), over whether extra robustness is scope creep.
 - Follow-ups from the review: #513, #514 (row F). Cross-repo: G1, G2.
 - Caveats: 2 tasks, 1 repo, 1 harness, n=2, no Haiku. Directional only.
 
@@ -327,4 +328,5 @@ Leak flags: 2, both false positives on hand review, corrected below.
 - C2: `make render URL=https://example.com` writes a PNG.
 - S: `make search Q="python packaging"` returns ≥1 result live.
 - B: 24 `score.json` files exist (the planned 36, resized under the $60 cap), and the tracker total
-  matches the `result.jsonl` costs; the billing console is the final figure.
+  ($58.76) is the `result.jsonl` costs ($53.76) plus the $5 cap booked for the one started run with no
+  cost line; the billing console ($56.80) is the final figure.
